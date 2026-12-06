@@ -29,6 +29,7 @@ Ctrl+C stops it. The address holds the token, so open the printed link, not just
 Needs cargo, Node 22 and git. Running needs only the binary and git.
 
 ```bash
+git clone https://github.com/thanhphamvan/folio.git && cd folio
 npm --prefix web ci
 npm --prefix web run build     # writes web/dist/*.gz, which the binary embeds
 cargo install --path .         # puts folio in ~/.cargo/bin
@@ -81,3 +82,9 @@ A save is refused when the file changed on disk after you opened it; you then ch
 | `web/src/splice.js` | the block-level save |
 | `web/src/gitparse.js` | reads `git log` and word-diff output |
 | `docs/superpowers/specs/` | the design |
+
+## License
+
+MIT, see [LICENSE](LICENSE).
+
+A built binary embeds Milkdown, mermaid and their dependencies, which carry their own licenses (MIT and similar). Keep those notices if you pass a built binary on.

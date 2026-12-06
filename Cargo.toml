@@ -2,6 +2,9 @@
 name = "folio"
 version = "0.1.0"
 edition = "2024"
+description = "A local, private page editor for the markdown in your git repos"
+license = "MIT"
+repository = "https://github.com/thanhphamvan/folio"
 
 [dependencies]
 getrandom = "0.4.3"
