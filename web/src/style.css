@@ -12,6 +12,7 @@
   --notice-line: light-dark(#ecd98a, #6b5a1e);
   --added: light-dark(#d7f5dd, #1d4a2a);
   --removed: light-dark(#ffe0dc, #5a2622);
+  --changed: light-dark(#e8f7eb, #17321f);
   --error: light-dark(#a11, #f66);
   font: 14px/1.45 system-ui, -apple-system, 'Segoe UI', sans-serif;
 }
@@ -153,9 +154,28 @@ button:disabled {
   border-bottom: 1px solid var(--line);
 }
 
-#bar button[aria-expanded='true'],
-#bar button[aria-pressed='true'] {
+#bar button[aria-expanded='true'] {
   background: var(--pick);
+}
+
+#dark {
+  padding: 5px 6px;
+}
+
+#dark svg {
+  display: block;
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+#dark[aria-pressed='true'] .day,
+#dark[aria-pressed='false'] .night {
+  display: none;
 }
 
 #name {
@@ -257,6 +277,15 @@ button:disabled {
 
 body:has(> aside[hidden]) #editor .milkdown .ProseMirror {
   max-width: none;
+}
+
+#editor .changed,
+#editor :is(td, th):has(> .changed) {
+  background: var(--changed);
+}
+
+#editor .changed :is(.cm-editor, .cm-gutters) {
+  background: none;
 }
 
 #diff {

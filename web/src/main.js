@@ -9,8 +9,11 @@ import { listItem } from '@milkdown/crepe/feature/list-item'
 import { placeholder } from '@milkdown/crepe/feature/placeholder'
 import { table } from '@milkdown/crepe/feature/table'
 import { toolbar } from '@milkdown/crepe/feature/toolbar'
-import { parserCtx, remarkCtx, remarkStringifyOptionsCtx, serializerCtx } from '@milkdown/kit/core'
+import { editorViewCtx, parserCtx, remarkCtx, remarkStringifyOptionsCtx, serializerCtx } from '@milkdown/kit/core'
 import { remarkGFMPlugin } from '@milkdown/kit/preset/gfm'
+import { Plugin, PluginKey } from '@milkdown/kit/prose/state'
+import { Decoration, DecorationSet } from '@milkdown/kit/prose/view'
+import { $prose } from '@milkdown/kit/utils'
 import '@milkdown/crepe/theme/common/prosemirror.css'
 import '@milkdown/crepe/theme/common/reset.css'
 import '@milkdown/crepe/theme/common/block-edit.css'
@@ -23,6 +26,7 @@ import '@milkdown/crepe/theme/common/placeholder.css'
 import '@milkdown/crepe/theme/common/toolbar.css'
 import '@milkdown/crepe/theme/common/table.css'
 import './style.css'
+import { added } from './changed.js'
 import { parseLog, parsePatch, parseStatus } from './gitparse.js'
 import { cutHeader, splice, styleOf } from './splice.js'
 
@@ -78,6 +82,55 @@ const spansOf = (text) =>
       .children.map((node) => ({ start: node.position.start.offset, end: node.position.end.offset })),
   )
 const blocksOf = (text) => spansOf(text).map((span) => text.slice(span.start, span.end))
+
+const unitKeys = new WeakMap()
+
+function unitsOf(root) {
+  const units = []
+  root.descendants((node, pos, parent, index) => {
+    if (!node.isTextblock && !node.isAtom) return true
+    if (node.isAtom || node.content.size) {
+      if (!unitKeys.has(node)) unitKeys.set(node, JSON.stringify(node.toJSON(), (name, value) => (name === 'id' ? undefined : value)))
+      const checked = index === 0 && parent.type.name === 'list_item' ? parent.attrs.checked : ''
+      units.push({ from: pos, to: pos + node.nodeSize, key: unitKeys.get(node) + checked })
+    }
+    return false
+  })
+  return units
+}
+
+const changes = new PluginKey('changes')
+const marking = $prose(
+  () =>
+    new Plugin({
+      key: changes,
+      state: {
+        init: () => ({ base: null, marks: DecorationSet.empty }),
+        apply(tr, value, _before, state) {
+          const base = tr.getMeta(changes) ?? value.base
+          if (!base || (base === value.base && !tr.docChanged)) return { base, marks: value.marks }
+          const units = unitsOf(state.doc)
+          const fresh = added(base, units.map((unit) => unit.key))
+          const marks = units.filter((_, at) => fresh.has(at)).map((unit) => Decoration.node(unit.from, unit.to, { class: 'changed' }))
+          return { base, marks: DecorationSet.create(state.doc, marks) }
+        },
+      },
+      props: { decorations: (state) => changes.getState(state).marks },
+    }),
+)
+
+async function markChanges(row, before) {
+  const editor = crepe
+  if (row) {
+    const response = await api('GET', 'show', { rev: row.sha, path: row.name })
+    if (response.ok) before = cutHeader(decode(await response.arrayBuffer()).text).body
+  }
+  if (crepe !== editor || before === null) return
+  inEditor((ctx) => {
+    const view = ctx.get(editorViewCtx)
+    view.dispatch(view.state.tr.setMeta(changes, unitsOf(ctx.get(parserCtx)(before)).map((unit) => unit.key)))
+  })
+}
 
 function mapSource(body) {
   const spans = spansOf(body)
@@ -141,6 +194,7 @@ async function mount(body, readonly) {
     ctx.update(remarkStringifyOptionsCtx, (options) => ({ ...options, bullet: style.bullet, rule: style.rule }))
     ctx.set(remarkGFMPlugin.options.key, { tablePipeAlign: false })
   })
+  crepe.editor.use(marking)
   await crepe.create()
   crepe.setReadonly(readonly)
   crepe.on((listener) => listener.markdownUpdated(refresh))
@@ -195,7 +249,7 @@ async function openFile(path) {
   const { text, valid } = decode(await response.arrayBuffer())
   const { header, body } = cutHeader(text)
   viewing = null
-  doc = { path, version: response.headers.get('X-Version'), header, whole: false, locked: true }
+  doc = { path, version: response.headers.get('X-Version'), header, whole: false, locked: true, opened: body, rows: [] }
   await mount(body, true)
   Object.assign(doc, mapSource(body), { body })
   showHeader(header, !valid)
@@ -321,12 +375,14 @@ function stamp(date) {
 }
 
 async function loadTimeline() {
+  const opened = doc
   const path = doc.path
   const [status, log] = await Promise.all([api('GET', 'status', { path }), api('GET', 'log', { path })])
+  if (doc !== opened) return
   if (status.status === 404) {
     $('working').replaceChildren(h('p', { textContent: 'This folder is not a git repository, so there is no timeline.' }))
     $('commits').replaceChildren()
-    return
+    return markChanges(null, doc.opened)
   }
   const state = parseStatus(await status.text())
   const rows = parseLog(await log.text())
@@ -348,6 +404,8 @@ async function loadTimeline() {
     ),
   )
   markViewed()
+  doc.rows = rows
+  await markChanges(rows[0], doc.opened)
 }
 
 function rowButton(sha, title, detail, act) {
@@ -397,6 +455,7 @@ async function view(row) {
   viewBanner()
   refresh()
   markViewed()
+  await markChanges(doc.rows[doc.rows.indexOf(row) + 1], null)
 }
 
 function viewBanner() {

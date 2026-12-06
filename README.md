@@ -22,8 +22,9 @@ Ctrl+C stops it. The address holds the token, so open the printed link, not just
 |---|---|
 | Left | Markdown files of the folder (git-ignored files are left out). **New note** creates one. |
 | Middle | The editor. Cmd/Ctrl+S saves. A YAML header at the top of a file shows in its own raw text box. |
+| Green marks | A line that is new or edited since the last commit has a faint green background: a paragraph, a heading, a list item, a table cell, a code block. A commit clears the marks. In an old version, the marks show what that commit changed. For a file git does not know, or outside a repo, the marks show what changed since you opened the file. |
 | Right | The file's timeline. Click a commit to see that version; **Show changes**, **Restore this version**, and **Commit this file** live here. |
-| Top bar | **Files** and **Timeline** close and open the two side bars. With a bar closed, the page takes its space, so close both to read on the whole window. **Dark** switches between the light and the dark theme; the first look follows your system setting. A reload keeps these choices. |
+| Top bar | **Files** and **Timeline** close and open the two side bars. With a bar closed, the page takes its space, so close both to read on the whole window. The sun or moon button switches between the day and the night theme; the first look follows your system setting. A reload keeps these choices. |
 
 ## Build and install
 
@@ -65,6 +66,7 @@ A save is refused when the file changed on disk after you opened it; you then ch
 - **An edited code block loses what follows the language** on its fence line (`js title="x"` becomes `js`).
 - **Resizing an image** writes the size into its alt text (`alt|0.75`).
 - **A file that starts with a `---` rule** and has a second `---` line is read as having a YAML header.
+- **Green marks show what is there, not what is gone:** a removed line leaves no mark, a moved line is marked where it lands, an edited code block or diagram is marked as a whole, and a change in the YAML header is not marked.
 - **Remote images stay blank**, because the page may not reach the network. Images inside the folder are shown.
 - **Math is not rendered**; it stays as text and is saved unchanged.
 - **Diagrams** use the small mermaid build: no mindmap or architecture diagrams. In the dark theme a diagram is the light drawing with its colours inverted.
