@@ -507,6 +507,10 @@ fn respond(request: Request, reply: Reply) {
     let _ = request.respond(response);
 }
 
+fn say(line: &str) {
+    let _ = writeln!(std::io::stdout(), "folio: {line}");
+}
+
 fn open_browser(url: &str) {
     let (program, args): (&str, &[&str]) = if cfg!(target_os = "macos") {
         ("open", &[])
@@ -604,12 +608,12 @@ fn main() {
     if let Some(name) = &file {
         url += &format!("&f={}", percent_encode(name));
     }
-    println!("folio: serving {}", root.display());
+    say(&format!("serving {}", root.display()));
     if repo.is_none() {
-        println!("folio: not a git repository, so no timeline");
+        say("not a git repository, so no timeline");
     }
-    println!("folio: {url}");
-    println!("folio: Ctrl+C stops it");
+    say(&url);
+    say("Ctrl+C stops it");
     if !quiet {
         open_browser(&url);
     }

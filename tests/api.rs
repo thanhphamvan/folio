@@ -704,6 +704,29 @@ fn a_second_folio_takes_the_next_port_and_a_restart_gets_its_port_back() {
 }
 
 #[test]
+fn keeps_serving_when_nobody_reads_what_it_prints() {
+    let _turn = turn();
+    let dir = Dir::plain();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_folio"))
+        .args(START)
+        .current_dir(&dir.0)
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    drop(child.stdout.take());
+    let up = || TcpStream::connect(("127.0.0.1", *PORTS.start())).is_ok();
+    let started = (0..50).any(|_| {
+        std::thread::sleep(Duration::from_millis(100));
+        up()
+    });
+    std::thread::sleep(Duration::from_millis(300));
+    let alive = child.try_wait().unwrap().is_none() && up();
+    let _ = child.kill();
+    let _ = child.wait();
+    assert!(started && alive, "started {started}, alive {alive}");
+}
+
+#[test]
 fn with_every_port_taken_folio_names_each_one_and_stops() {
     let _turn = turn();
     let dir = Dir::plain();
