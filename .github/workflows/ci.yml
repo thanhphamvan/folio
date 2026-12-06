@@ -70,7 +70,8 @@ jobs:
             sleep 1
           done
           link=$(grep -o 'http://[^ ]*' said.txt)
-          curl -fsS --max-time 10 "${link%%#*}" > /dev/null
+          curl -fsS --max-time 10 -o page.gz "${link%%#*}"
+          gzip -t page.gz
           curl -fsS --max-time 10 -H "X-Token: ${link##*#t=}" "${link%%#*}api/files" > files.txt
           grep -aq README.md files.txt
           kill $!
