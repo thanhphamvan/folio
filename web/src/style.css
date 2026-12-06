@@ -20,8 +20,7 @@
 body {
   margin: 0;
   height: 100vh;
-  display: grid;
-  grid-template-columns: 240px minmax(0, 1fr) 300px;
+  display: flex;
   color: var(--ink);
   background: #fff;
 }
@@ -33,15 +32,23 @@ main {
 }
 
 aside {
+  flex: none;
   background: var(--panel);
   padding: 12px;
 }
 
+main {
+  flex: 1;
+  min-width: 0;
+}
+
 #tree {
+  width: 240px;
   border-right: 1px solid var(--line);
 }
 
 #timeline {
+  width: 300px;
   border-left: 1px solid var(--line);
 }
 
@@ -131,6 +138,10 @@ button:disabled {
   border-bottom: 1px solid var(--line);
 }
 
+#bar button[aria-expanded='true'] {
+  background: var(--pick);
+}
+
 #name {
   flex: 1;
   font-weight: 600;
@@ -197,6 +208,10 @@ button:disabled {
   padding: 20px 64px 160px;
   max-width: 980px;
   margin: 0 auto;
+}
+
+body:has(> aside[hidden]) #editor .milkdown .ProseMirror {
+  max-width: none;
 }
 
 #diff {

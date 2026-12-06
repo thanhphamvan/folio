@@ -23,6 +23,7 @@ Ctrl+C stops it. The address holds the token, so open the printed link, not just
 | Left | Markdown files of the folder (git-ignored files are left out). **New note** creates one. |
 | Middle | The editor. Cmd/Ctrl+S saves. A YAML header at the top of a file shows in its own raw text box. |
 | Right | The file's timeline. Click a commit to see that version; **Show changes**, **Restore this version**, and **Commit this file** live here. |
+| Top bar | **Files** and **Timeline** close and open the two side bars. With a bar closed, the page takes its space, so close both to read on the whole window. A reload keeps the choice. |
 
 ## Build and install
 

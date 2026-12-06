@@ -428,6 +428,18 @@ async function restore() {
 $('save').onclick = guard(save)
 $('new').onclick = guard(newNote)
 $('yaml').oninput = refresh
+for (const side of ['tree', 'timeline']) {
+  const button = $(`toggle-${side}`)
+  const show = (open) => {
+    $(side).hidden = !open
+    button.setAttribute('aria-expanded', open)
+    if (open) hash.delete(side)
+    else hash.set(side, 'off')
+    history.replaceState(null, '', '#' + hash)
+  }
+  button.onclick = () => show($(side).hidden)
+  show(!hash.has(side))
+}
 addEventListener('keydown', (event) => {
   if ((event.metaKey || event.ctrlKey) && event.key === 's') {
     event.preventDefault()
