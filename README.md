@@ -23,7 +23,7 @@ Ctrl+C stops it. The address holds the token, so open the printed link, not just
 | Left | Markdown files of the folder (git-ignored files are left out). **New note** creates one. |
 | Middle | The editor. Cmd/Ctrl+S saves. A YAML header at the top of a file shows in its own raw text box. |
 | Right | The file's timeline. Click a commit to see that version; **Show changes**, **Restore this version**, and **Commit this file** live here. |
-| Top bar | **Files** and **Timeline** close and open the two side bars. With a bar closed, the page takes its space, so close both to read on the whole window. A reload keeps the choice. |
+| Top bar | **Files** and **Timeline** close and open the two side bars. With a bar closed, the page takes its space, so close both to read on the whole window. **Dark** switches between the light and the dark theme; the first look follows your system setting. A reload keeps these choices. |
 
 ## Build and install
 
@@ -67,11 +67,12 @@ A save is refused when the file changed on disk after you opened it; you then ch
 - **A file that starts with a `---` rule** and has a second `---` line is read as having a YAML header.
 - **Remote images stay blank**, because the page may not reach the network. Images inside the folder are shown.
 - **Math is not rendered**; it stays as text and is saved unchanged.
-- **Diagrams** use the small mermaid build: no mindmap or architecture diagrams.
+- **Diagrams** use the small mermaid build: no mindmap or architecture diagrams. In the dark theme a diagram is the light drawing with its colours inverted.
+- **The page needs Chrome 105, Safari 15.4, Firefox 121 or later**, because it uses the CSS `:has()`.
 - **New blocks are written with `\n`**, also in a file that uses `\r\n`.
 - **The changed-on-disk check** compares time and size. On a disk with one-second timestamps, a same-size change in the same second is not seen.
 - **A local program** (not a web page) that sends a request with a huge `Content-Length` can stop the server.
-- **Not built:** rename, delete or move a file; image upload; search; wiki-links; compare two arbitrary commits; dark theme; a `--port` flag.
+- **Not built:** rename, delete or move a file; image upload; search; wiki-links; compare two arbitrary commits; a `--port` flag.
 
 ## Layout
 

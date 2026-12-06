@@ -1,6 +1,7 @@
+import { oneDark } from '@codemirror/theme-one-dark'
 import { CrepeBuilder } from '@milkdown/crepe/builder'
 import { blockEdit } from '@milkdown/crepe/feature/block-edit'
-import { codeMirror } from '@milkdown/crepe/feature/code-mirror'
+import { codeMirror, setCodeMirrorTheme } from '@milkdown/crepe/feature/code-mirror'
 import { cursor } from '@milkdown/crepe/feature/cursor'
 import { imageBlock } from '@milkdown/crepe/feature/image-block'
 import { linkTooltip } from '@milkdown/crepe/feature/link-tooltip'
@@ -21,7 +22,6 @@ import '@milkdown/crepe/theme/common/list-item.css'
 import '@milkdown/crepe/theme/common/placeholder.css'
 import '@milkdown/crepe/theme/common/toolbar.css'
 import '@milkdown/crepe/theme/common/table.css'
-import '@milkdown/crepe/theme/frame.css'
 import './style.css'
 import { parseLog, parsePatch, parseStatus } from './gitparse.js'
 import { cutHeader, splice, styleOf } from './splice.js'
@@ -35,6 +35,7 @@ const h = (tag, props = {}, ...kids) => {
 }
 const hash = new URLSearchParams(location.hash.slice(1))
 const token = hash.get('t') ?? ''
+const scheme = matchMedia('(prefers-color-scheme: dark)')
 
 let crepe = null
 let doc = null
@@ -127,7 +128,7 @@ async function mount(body, readonly) {
   $('editor').replaceChildren()
   const style = styleOf(body)
   crepe = new CrepeBuilder({ root: $('editor'), defaultValue: body })
-    .addFeature(codeMirror, { previewOnlyByDefault: true, renderPreview })
+    .addFeature(codeMirror, { previewOnlyByDefault: true, renderPreview, theme: isDark() ? oneDark : [] })
     .addFeature(imageBlock, { proxyDomURL: imageAddress })
     .addFeature(blockEdit)
     .addFeature(cursor)
@@ -425,6 +426,17 @@ async function restore() {
   if (version) await openFile(doc.path)
 }
 
+function isDark() {
+  return (hash.get('theme') ?? (scheme.matches ? 'dark' : 'light')) === 'dark'
+}
+
+function paint() {
+  const dark = isDark()
+  document.documentElement.dataset.theme = dark ? 'dark' : 'light'
+  $('dark').setAttribute('aria-pressed', dark)
+  crepe?.editor.action(setCodeMirrorTheme(dark ? oneDark : []))
+}
+
 $('save').onclick = guard(save)
 $('new').onclick = guard(newNote)
 $('yaml').oninput = refresh
@@ -440,6 +452,13 @@ for (const side of ['tree', 'timeline']) {
   button.onclick = () => show($(side).hidden)
   show(!hash.has(side))
 }
+$('dark').onclick = () => {
+  hash.set('theme', isDark() ? 'light' : 'dark')
+  history.replaceState(null, '', '#' + hash)
+  paint()
+}
+scheme.onchange = paint
+paint()
 addEventListener('keydown', (event) => {
   if ((event.metaKey || event.ctrlKey) && event.key === 's') {
     event.preventDefault()

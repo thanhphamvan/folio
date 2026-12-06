@@ -1,12 +1,27 @@
 :root {
-  color-scheme: light;
-  --line: #e2e2e2;
-  --ink: #1c1c1c;
-  --soft: #5f5f5f;
-  --panel: #f7f7f6;
-  --pick: #e6ecfb;
-  --accent: #2450b8;
+  color-scheme: light dark;
+  --page: light-dark(#fff, #1a1a1a);
+  --line: light-dark(#e2e2e2, #333);
+  --ink: light-dark(#1c1c1c, #e6e6e6);
+  --soft: light-dark(#5f5f5f, #a9a9a9);
+  --panel: light-dark(#f7f7f6, #121212);
+  --pick: light-dark(#e6ecfb, #26344f);
+  --accent: light-dark(#2450b8, #7aa2f7);
+  --warn: light-dark(#9a4b00, #f0a657);
+  --notice: light-dark(#fff6d6, #3a3214);
+  --notice-line: light-dark(#ecd98a, #6b5a1e);
+  --added: light-dark(#d7f5dd, #1d4a2a);
+  --removed: light-dark(#ffe0dc, #5a2622);
+  --error: light-dark(#a11, #f66);
   font: 14px/1.45 system-ui, -apple-system, 'Segoe UI', sans-serif;
+}
+
+:root[data-theme='light'] {
+  color-scheme: light;
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
 }
 
 * {
@@ -22,7 +37,7 @@ body {
   height: 100vh;
   display: flex;
   color: var(--ink);
-  background: #fff;
+  background: var(--page);
 }
 
 aside,
@@ -74,7 +89,7 @@ textarea {
 button {
   border: 1px solid var(--line);
   border-radius: 6px;
-  background: #fff;
+  background: var(--page);
   padding: 4px 10px;
   cursor: pointer;
 }
@@ -134,11 +149,12 @@ button:disabled {
   top: 0;
   z-index: 20;
   padding: 8px 16px;
-  background: #fff;
+  background: var(--page);
   border-bottom: 1px solid var(--line);
 }
 
-#bar button[aria-expanded='true'] {
+#bar button[aria-expanded='true'],
+#bar button[aria-pressed='true'] {
   background: var(--pick);
 }
 
@@ -155,7 +171,7 @@ button:disabled {
 }
 
 #state[data-state='Unsaved'] {
-  color: #9a4b00;
+  color: var(--warn);
   font-weight: 600;
 }
 
@@ -165,8 +181,8 @@ button:disabled {
 
 #notice {
   padding: 8px 16px;
-  background: #fff6d6;
-  border-bottom: 1px solid #ecd98a;
+  background: var(--notice);
+  border-bottom: 1px solid var(--notice-line);
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -202,6 +218,35 @@ button:disabled {
   --crepe-font-title: system-ui, -apple-system, 'Segoe UI', sans-serif;
   --crepe-font-default: system-ui, -apple-system, 'Segoe UI', sans-serif;
   --crepe-font-code: ui-monospace, 'SF Mono', Menlo, monospace;
+  --crepe-base-font-size: 16px;
+  --crepe-color-background: var(--page);
+  --crepe-color-on-background: light-dark(#000, #e6e6e6);
+  --crepe-color-surface: light-dark(#f7f7f7, #121212);
+  --crepe-color-surface-low: light-dark(#ededed, #1c1c1c);
+  --crepe-color-on-surface: light-dark(#1c1c1c, #d1d1d1);
+  --crepe-color-on-surface-variant: light-dark(#4d4d4d, #a9a9a9);
+  --crepe-color-outline: light-dark(#a8a8a8, #757575);
+  --crepe-color-primary: light-dark(#333, #b5b5b5);
+  --crepe-color-secondary: light-dark(#cfcfcf, #4d4d4d);
+  --crepe-color-on-secondary: light-dark(#000, #d6d6d6);
+  --crepe-color-inverse: light-dark(#f0f0f0, #e5e5e5);
+  --crepe-color-on-inverse: light-dark(#1a1a1a, #2a2a2a);
+  --crepe-color-inline-code: light-dark(#ba1a1a, #f66);
+  --crepe-color-error: light-dark(#ba1a1a, #f66);
+  --crepe-color-hover: light-dark(#e0e0e0, #232323);
+  --crepe-color-selected: light-dark(#d5d5d5, #2f2f2f);
+  --crepe-color-inline-area: light-dark(#cacaca, #2b2b2b);
+  --crepe-shadow-1: 0 1px 3px 1px light-dark(rgb(0 0 0 / 15%), rgb(255 255 255 / 15%)), 0 1px 2px 0 light-dark(rgb(0 0 0 / 30%), rgb(255 255 255 / 30%));
+  --crepe-shadow-2: 0 2px 6px 2px light-dark(rgb(0 0 0 / 15%), rgb(255 255 255 / 15%)), 0 1px 2px 0 light-dark(rgb(0 0 0 / 30%), rgb(255 255 255 / 30%));
+}
+
+:root[data-theme='dark'] #editor .cm-editor,
+:root[data-theme='dark'] #editor .cm-gutters {
+  background: none;
+}
+
+:root[data-theme='dark'] #editor svg[id^='diagram-'] {
+  filter: invert(1) hue-rotate(180deg);
 }
 
 #editor .milkdown .ProseMirror {
@@ -229,16 +274,16 @@ body:has(> aside[hidden]) #editor .milkdown .ProseMirror {
 }
 
 #diff ins {
-  background: #d7f5dd;
+  background: var(--added);
   text-decoration: none;
 }
 
 #diff del {
-  background: #ffe0dc;
+  background: var(--removed);
 }
 
 .diagram-error {
-  color: #a11;
+  color: var(--error);
   white-space: pre-wrap;
 }
 
