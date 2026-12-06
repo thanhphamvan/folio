@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>folio</title>
+</head>
+<body>
+  <aside id="tree">
+    <header><strong>folio</strong><button id="new" type="button">New note</button></header>
+    <nav id="files" aria-label="Markdown files"></nav>
+  </aside>
+  <main>
+    <header id="bar">
+      <span id="name">Pick a file on the left</span>
+      <span id="state" role="status"></span>
+      <button id="save" type="button" disabled>Save</button>
+    </header>
+    <div id="notice" role="alert" hidden></div>
+    <details id="header" hidden>
+      <summary>YAML header</summary>
+      <textarea id="yaml" spellcheck="false" aria-label="YAML header"></textarea>
+    </details>
+    <div id="editor"></div>
+    <pre id="diff" hidden></pre>
+  </main>
+  <aside id="timeline" aria-label="Timeline">
+    <h2>Timeline</h2>
+    <div id="working"></div>
+    <ol id="commits"></ol>
+  </aside>
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>

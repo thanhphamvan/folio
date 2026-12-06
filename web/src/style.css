@@ -1,0 +1,276 @@
+:root {
+  color-scheme: light;
+  --line: #e2e2e2;
+  --ink: #1c1c1c;
+  --soft: #5f5f5f;
+  --panel: #f7f7f6;
+  --pick: #e6ecfb;
+  --accent: #2450b8;
+  font: 14px/1.45 system-ui, -apple-system, 'Segoe UI', sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+body {
+  margin: 0;
+  height: 100vh;
+  display: grid;
+  grid-template-columns: 240px minmax(0, 1fr) 300px;
+  color: var(--ink);
+  background: #fff;
+}
+
+aside,
+main {
+  height: 100vh;
+  overflow: auto;
+}
+
+aside {
+  background: var(--panel);
+  padding: 12px;
+}
+
+#tree {
+  border-right: 1px solid var(--line);
+}
+
+#timeline {
+  border-left: 1px solid var(--line);
+}
+
+#tree header,
+#bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+#tree header {
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+
+button,
+input,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #fff;
+  padding: 4px 10px;
+  cursor: pointer;
+}
+
+button:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+
+button:disabled {
+  color: var(--soft);
+  cursor: default;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+#files details {
+  margin-left: 10px;
+}
+
+#files > div > details {
+  margin-left: 0;
+}
+
+#files summary {
+  cursor: pointer;
+  padding: 3px 4px;
+  color: var(--soft);
+}
+
+#files button,
+.row {
+  display: block;
+  width: 100%;
+  text-align: left;
+  border-color: transparent;
+  background: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#files details > button {
+  margin-left: 12px;
+  width: calc(100% - 12px);
+}
+
+#files button.open,
+.row.open {
+  background: var(--pick);
+}
+
+#bar {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  padding: 8px 16px;
+  background: #fff;
+  border-bottom: 1px solid var(--line);
+}
+
+#name {
+  flex: 1;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#state {
+  color: var(--soft);
+}
+
+#state[data-state='Unsaved'] {
+  color: #9a4b00;
+  font-weight: 600;
+}
+
+#state[data-state='Unsaved']::before {
+  content: '● ';
+}
+
+#notice {
+  padding: 8px 16px;
+  background: #fff6d6;
+  border-bottom: 1px solid #ecd98a;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  white-space: pre-wrap;
+}
+
+#header {
+  margin: 12px 16px 0;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 6px 10px;
+  color: var(--soft);
+}
+
+#header summary {
+  cursor: pointer;
+}
+
+#yaml {
+  display: block;
+  width: 100%;
+  margin-top: 6px;
+  border: 0;
+  resize: vertical;
+  font: 13px/1.5 ui-monospace, 'SF Mono', Menlo, monospace;
+  color: var(--ink);
+  background: var(--panel);
+  padding: 8px;
+}
+
+#editor .milkdown {
+  --crepe-font-title: system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --crepe-font-default: system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --crepe-font-code: ui-monospace, 'SF Mono', Menlo, monospace;
+}
+
+#editor .milkdown .ProseMirror {
+  padding: 20px 64px 160px;
+  max-width: 980px;
+  margin: 0 auto;
+}
+
+#diff {
+  margin: 0;
+  padding: 20px 32px 120px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: 13px/1.6 ui-monospace, 'SF Mono', Menlo, monospace;
+}
+
+#diff .hunk {
+  display: block;
+  margin: 14px 0 6px;
+  color: var(--soft);
+}
+
+#diff ins {
+  background: #d7f5dd;
+  text-decoration: none;
+}
+
+#diff del {
+  background: #ffe0dc;
+}
+
+.diagram-error {
+  color: #a11;
+  white-space: pre-wrap;
+}
+
+#timeline h2 {
+  font-size: 13px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--soft);
+  margin: 2px 0 10px;
+}
+
+#working {
+  display: grid;
+  gap: 6px;
+  padding-bottom: 12px;
+  margin-bottom: 8px;
+  border-bottom: 1px solid var(--line);
+}
+
+#working input {
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 4px 8px;
+  width: 100%;
+}
+
+#commits {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.row {
+  padding: 6px 8px;
+  white-space: normal;
+}
+
+.row b,
+.row span {
+  display: block;
+}
+
+.row b {
+  font-weight: 600;
+}
+
+.row span {
+  color: var(--soft);
+  font-size: 12px;
+}
