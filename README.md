@@ -1,5 +1,7 @@
 # folio
 
+![folio in 24 seconds: run folio start, edit a table cell and see it turn green, commit from the page, open an older version, switch to the night theme](docs/intro.gif)
+
 A local, private page editor for the markdown in your git repos. One small binary: `cd` into a folder, run `folio start`, and a browser tab opens where you read and edit markdown as rich blocks (tables, mermaid diagrams), look back through each file's git history, restore an old version, and commit.
 
 Nothing leaves the computer. The server listens on `127.0.0.1` only, every call needs a token made at launch, and the page is not allowed to reach the network.
@@ -88,6 +90,7 @@ A save is refused when the file changed on disk after you opened it; you then ch
 | `web/src/splice.js` | the block-level save |
 | `web/src/gitparse.js` | reads `git log` and word-diff output |
 | `docs/superpowers/specs/` | the design |
+| `docs/intro.gif` | the intro at the top of this page |
 
 ## License
 
