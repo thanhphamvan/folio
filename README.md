@@ -16,7 +16,9 @@ folio open ~/some/repo/docs/plan.md   # from anywhere: opens the browser on that
 
 `folio open <file>` takes an absolute or relative path to a `.md` or `.markdown` file. It serves the file's whole git repo (or just its folder, when it is not in a repo), so the timeline, links to other notes and images work. `--no-open` works here too.
 
-Ctrl+C stops it. The address holds the token, so open the printed link, not just the port. Every `start` or `open` is its own server with its own port; nothing runs in the background.
+Ctrl+C stops it. The address holds the token, so open the printed link, not just the port. Every `start` or `open` is its own server; nothing runs in the background.
+
+**Ports.** folio listens on the first free port from 4610 to 4621, tried in that order. So after a Ctrl+C the next launch gets the same port back, and a second folio that runs at the same time gets the next one. When all twelve are taken, folio prints the error of each port and stops. The token is new on every launch, so a tab from before the restart needs the newly printed link.
 
 | In the page | Does |
 |---|---|

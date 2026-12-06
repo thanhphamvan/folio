@@ -27,6 +27,7 @@ const IMAGES: &[(&str, &str)] = &[
     ("webp", "image/webp"),
     ("svg", "image/svg+xml"),
 ];
+const PORTS: std::ops::RangeInclusive<u16> = 4610..=4621;
 const LOG_FORMAT: &str = "--format=%x1e%H%x1f%aI%x1f%an%x1f%s";
 
 struct App {
@@ -553,6 +554,21 @@ fn place_of(raw: &str) -> (PathBuf, String) {
     (root, name)
 }
 
+fn listen() -> (Server, u16) {
+    let mut errors = Vec::new();
+    for port in PORTS {
+        match Server::http(("127.0.0.1", port)) {
+            Ok(server) => return (server, port),
+            Err(error) => errors.push(format!("  {port}: {error}")),
+        }
+    }
+    let (first, last) = (PORTS.start(), PORTS.end());
+    fail(&format!(
+        "no port from {first} to {last} is free:\n{}",
+        errors.join("\n")
+    ))
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let quiet = args.iter().any(|arg| arg == "--no-open");
@@ -583,10 +599,7 @@ fn main() {
         fail("the system gave no random bytes for the token");
     }
     let token: String = random.iter().map(|byte| format!("{byte:02x}")).collect();
-    let server = Server::http("127.0.0.1:0").unwrap_or_else(|_| fail("cannot listen on 127.0.0.1"));
-    let Some(port) = server.server_addr().to_ip().map(|addr| addr.port()) else {
-        fail("cannot read the port")
-    };
+    let (server, port) = listen();
     let mut url = format!("http://127.0.0.1:{port}/#t={token}");
     if let Some(name) = &file {
         url += &format!("&f={}", percent_encode(name));

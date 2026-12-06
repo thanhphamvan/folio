@@ -1,12 +1,22 @@
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::TcpStream;
+use std::net::{TcpListener, TcpStream};
+use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+const PORTS: RangeInclusive<u16> = 4610..=4621;
+const START: [&str; 2] = ["start", "--no-open"];
+
 static NEXT: AtomicU32 = AtomicU32::new(0);
+static TURN: Mutex<()> = Mutex::new(());
+
+fn turn() -> MutexGuard<'static, ()> {
+    TURN.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 struct Dir(PathBuf);
 
@@ -94,14 +104,22 @@ struct Folio {
     port: u16,
     token: String,
     link: String,
+    turn: Option<MutexGuard<'static, ()>>,
 }
 
 impl Folio {
     fn start(dir: &Path) -> Folio {
-        Folio::run(dir, &["start", "--no-open"], None)
+        Folio::run(dir, &START, None)
     }
 
     fn run(dir: &Path, args: &[&str], tools: Option<&Path>) -> Folio {
+        let turn = turn();
+        let mut folio = Folio::spawn(dir, args, tools);
+        folio.turn = Some(turn);
+        folio
+    }
+
+    fn spawn(dir: &Path, args: &[&str], tools: Option<&Path>) -> Folio {
         let mut command = Command::new(env!("CARGO_BIN_EXE_folio"));
         command.args(args).current_dir(dir).stdout(Stdio::piped());
         if let Some(tools) = tools {
@@ -124,6 +142,7 @@ impl Folio {
             port: port.parse().unwrap(),
             token: tail.split('&').next().unwrap().to_string(),
             link,
+            turn: None,
         }
     }
 
@@ -178,6 +197,7 @@ impl Drop for Folio {
     fn drop(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
+        self.turn.take();
     }
 }
 
@@ -655,4 +675,52 @@ fn open_hands_its_address_to_the_browser_opener() {
     assert!(folio.link.ends_with("&f=a%20b.md"), "{}", folio.link);
     assert_eq!(fs::read_to_string(&seen).unwrap(), folio.link);
     assert_eq!(folio.get("/api/file?path=a%20b.md").status, 200);
+}
+
+#[test]
+fn a_second_folio_takes_the_next_port_and_a_restart_gets_its_port_back() {
+    let _turn = turn();
+    let dir = Dir::plain();
+    dir.write("a.md", "a\n");
+    let first = Folio::spawn(&dir.0, &START, None);
+    let second = Folio::spawn(&dir.0, &START, None);
+    assert!(PORTS.contains(&first.port), "{}", first.port);
+    assert!(PORTS.contains(&second.port), "{}", second.port);
+    assert!(second.port > first.port, "{} {}", first.port, second.port);
+    assert_eq!(first.get("/api/file?path=a.md").text(), "a\n");
+    assert_eq!(second.get("/api/file?path=a.md").text(), "a\n");
+
+    let port = first.port;
+    let mut tab = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    write!(tab, "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n").unwrap();
+    let mut status = [0u8; 15];
+    tab.read_exact(&mut status).unwrap();
+    assert_eq!(&status, b"HTTP/1.1 200 OK");
+    drop(first);
+    let again = Folio::spawn(&dir.0, &START, None);
+    assert_eq!(again.port, port);
+    assert_eq!(again.get("/api/file?path=a.md").text(), "a\n");
+    drop(tab);
+}
+
+#[test]
+fn with_every_port_taken_folio_names_each_one_and_stops() {
+    let _turn = turn();
+    let dir = Dir::plain();
+    let held: Vec<TcpListener> = PORTS
+        .filter_map(|port| TcpListener::bind(("127.0.0.1", port)).ok())
+        .collect();
+    let out = Command::new(env!("CARGO_BIN_EXE_folio"))
+        .args(START)
+        .current_dir(&dir.0)
+        .output()
+        .unwrap();
+    drop(held);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(out.stdout.is_empty());
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(said.contains("no port from 4610 to 4621 is free"), "{said}");
+    for port in PORTS {
+        assert!(said.contains(&format!("  {port}: ")), "{port} in {said}");
+    }
 }
