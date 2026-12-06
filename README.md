@@ -30,6 +30,29 @@ Ctrl+C stops it. The address holds the token, so open the printed link, not just
 | Right | The file's timeline. Click a commit to see that version; **Show changes**, **Restore this version**, and **Commit this file** live here. |
 | Top bar | **Files** and **Timeline** close and open the two side bars. With a bar closed, the page takes its space, so close both to read on the whole window. The sun or moon button switches between the day and the night theme; the first look follows your system setting. A reload keeps these choices. |
 
+## Install a release build
+
+Each [release](https://github.com/thanhphamvan/folio/releases) has one archive per machine. The archive holds the one binary; put it in any folder on your `PATH`. Running needs only that binary and git.
+
+| Machine | File |
+|---|---|
+| macOS, Apple Silicon | `folio-macos-arm64.tar.gz` |
+| macOS, Intel | `folio-macos-x86_64.tar.gz` |
+| Linux, x86-64 | `folio-linux-x86_64.tar.gz` |
+| Linux, 64-bit ARM | `folio-linux-arm64.tar.gz` |
+| Windows, x86-64 | `folio-windows-x86_64.zip` |
+| Windows, 64-bit ARM | `folio-windows-arm64.zip` |
+
+```bash
+curl -LO https://github.com/thanhphamvan/folio/releases/latest/download/folio-macos-arm64.tar.gz
+curl -LO https://github.com/thanhphamvan/folio/releases/latest/download/SHA256SUMS.txt
+shasum -a 256 --ignore-missing -c SHA256SUMS.txt   # on Linux: sha256sum --ignore-missing -c SHA256SUMS.txt
+tar -xzf folio-macos-arm64.tar.gz
+mv folio ~/.local/bin/                             # or any folder on your PATH
+```
+
+The Linux builds are static, so they do not depend on the distro's libc. On macOS, a file that a browser downloaded is held back until you run `xattr -d com.apple.quarantine folio`; `curl` does not mark it.
+
 ## Build and install
 
 Needs cargo, Node 22 and git. Running needs only the binary and git.
@@ -49,6 +72,14 @@ The built page is not committed, so run the web build before any `cargo build`. 
 cargo test                     # path guard, token, and the API against temp git repos
 cargo clippy --all-targets -- -D warnings
 npm --prefix web test          # block-level save, git output parsing
+```
+
+## Releases
+
+CI (`.github/workflows/ci.yml`) runs the tests on Linux and then builds the six targets. Each build that its runner can run must start, serve the page and list the files. A tag that starts with `v` also publishes a release: the six archives, `SHA256SUMS.txt`, and notes that name the commit and list the changes since the tag before.
+
+```bash
+git tag v0.1.0 && git push origin v0.1.0
 ```
 
 ## How a save works
@@ -78,6 +109,7 @@ A save is refused when the file changed on disk after you opened it; you then ch
 - **New blocks are written with `\n`**, also in a file that uses `\r\n`.
 - **The changed-on-disk check** compares time and size. On a disk with one-second timestamps, a same-size change in the same second is not seen.
 - **A local program** (not a web page) that sends a request with a huge `Content-Length` can stop the server.
+- **Used daily on macOS only.** CI runs the test suite on Linux x86-64. On Windows it checks only that the binary starts, serves the page and lists the files.
 - **Not built:** rename, delete or move a file; image upload; search; wiki-links; compare two arbitrary commits; a `--port` flag.
 
 ## Layout
@@ -89,6 +121,7 @@ A save is refused when the file changed on disk after you opened it; you then ch
 | `web/src/main.js` | the page: file tree, editor, timeline |
 | `web/src/splice.js` | the block-level save |
 | `web/src/gitparse.js` | reads `git log` and word-diff output |
+| `.github/workflows/ci.yml` | CI: the tests, the six builds, and the release on a `v*` tag |
 | `docs/superpowers/specs/` | the design |
 | `docs/intro.gif` | the intro at the top of this page |
 

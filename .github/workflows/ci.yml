@@ -1,0 +1,129 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+    paths-ignore: ['**.md', 'docs/**', 'LICENSE']
+  pull_request:
+    paths-ignore: ['**.md', 'docs/**', 'LICENSE']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - run: npm --prefix web ci
+      - run: npm --prefix web test
+      - run: npm --prefix web run build
+      - run: cargo test --locked
+      - uses: actions/upload-artifact@v7
+        with:
+          name: web-dist
+          path: web/dist/*.gz
+          if-no-files-found: error
+          retention-days: 1
+
+  build:
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: linux-x86_64, os: ubuntu-latest, target: x86_64-unknown-linux-musl, runs: true }
+          - { name: linux-arm64, os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl, runs: true }
+          - { name: macos-arm64, os: macos-latest, target: aarch64-apple-darwin, runs: true }
+          - { name: macos-x86_64, os: macos-latest, target: x86_64-apple-darwin }
+          - { name: windows-x86_64, os: windows-latest, target: x86_64-pc-windows-msvc, runs: true }
+          - { name: windows-arm64, os: windows-latest, target: aarch64-pc-windows-msvc }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      NAME: ${{ matrix.name }}
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: web-dist
+          path: web/dist
+      - run: rustup target add "$TARGET"
+      - run: cargo build --release --locked --target "$TARGET"
+      - name: The binary serves the page and lists the files
+        if: matrix.runs
+        run: |
+          "target/$TARGET/release/folio" start --no-open > said.txt &
+          for _ in 1 2 3 4 5 6 7 8 9 10; do
+            grep -q Ctrl said.txt && break
+            sleep 1
+          done
+          link=$(grep -o 'http://[^ ]*' said.txt)
+          curl -fsS --max-time 10 "${link%%#*}" > /dev/null
+          curl -fsS --max-time 10 -H "X-Token: ${link##*#t=}" "${link%%#*}api/files" > files.txt
+          grep -aq README.md files.txt
+          kill $!
+      - name: Pack
+        run: |
+          cd "target/$TARGET/release"
+          if [ "$RUNNER_OS" = Windows ]; then
+            7z a "../../../folio-$NAME.zip" folio.exe
+          else
+            tar -czf "../../../folio-$NAME.tar.gz" folio
+          fi
+      - uses: actions/upload-artifact@v7
+        with:
+          name: folio-${{ matrix.name }}
+          path: folio-${{ matrix.name }}.*
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: folio-*
+          path: dist
+          merge-multiple: true
+      - name: Checksums and notes
+        run: |
+          (cd dist && sha256sum folio-* > SHA256SUMS.txt)
+          before=$(git describe --tags --abbrev=0 "$TAG^" 2> /dev/null || true)
+          {
+            echo "Built from commit $(git rev-parse "$TAG^{commit}")."
+            echo
+            echo "## Changes${before:+ since $before}"
+            echo
+            git log --no-merges --format='- %s (%h)' "${before:+$before..}$TAG" | sed 's/</\&lt;/g'
+            echo
+            echo "## SHA-256"
+            echo
+            echo '```'
+            cat dist/SHA256SUMS.txt
+            echo '```'
+          } > notes.md
+          cat notes.md
+      - run: gh release create "$TAG" dist/* --verify-tag --title "folio $TAG" --notes-file notes.md
+        env:
+          GH_TOKEN: ${{ github.token }}
