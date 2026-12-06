@@ -27,7 +27,7 @@ Ctrl+C stops it. The address holds the token, so open the printed link, not just
 | Left | Markdown files of the folder (git-ignored files are left out). **New note** creates one. |
 | Middle | The editor. Cmd/Ctrl+S saves. A YAML header at the top of a file shows in its own raw text box. |
 | Green marks | A line that is new or edited since the last commit has a faint green background: a paragraph, a heading, a list item, a table cell, a code block. A commit clears the marks. In an old version, the marks show what that commit changed. For a file git does not know, or outside a repo, the marks show what changed since you opened the file. |
-| Right | The file's timeline. Click a commit to see that version; **Show changes**, **Restore this version**, and **Commit this file** live here. |
+| Right | The file's timeline. It starts closed; **Timeline** in the top bar opens it. Click a commit to see that version; **Show changes**, **Restore this version**, and **Commit this file** live here. |
 | Top bar | **Files** and **Timeline** close and open the two side bars. With a bar closed, the page takes its space, so close both to read on the whole window. The sun or moon button switches between the day and the night theme; the first look follows your system setting. A reload keeps these choices. |
 
 ## Install a release build

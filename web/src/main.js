@@ -499,17 +499,17 @@ function paint() {
 $('save').onclick = guard(save)
 $('new').onclick = guard(newNote)
 $('yaml').oninput = refresh
-for (const side of ['tree', 'timeline']) {
+for (const [side, usual] of [['tree', true], ['timeline', false]]) {
   const button = $(`toggle-${side}`)
   const show = (open) => {
     $(side).hidden = !open
     button.setAttribute('aria-expanded', open)
-    if (open) hash.delete(side)
-    else hash.set(side, 'off')
+    if (open === usual) hash.delete(side)
+    else hash.set(side, open ? 'on' : 'off')
     history.replaceState(null, '', '#' + hash)
   }
   button.onclick = () => show($(side).hidden)
-  show(!hash.has(side))
+  show(hash.has(side) ? hash.get(side) === 'on' : usual)
 }
 $('dark').onclick = () => {
   hash.set('theme', isDark() ? 'light' : 'dark')
