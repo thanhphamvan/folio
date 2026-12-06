@@ -1,0 +1,79 @@
+# folio
+
+A local, private page editor for the markdown in your git repos. One small binary: `cd` into a folder, run `folio start`, and a browser tab opens where you read and edit markdown as rich blocks (tables, mermaid diagrams), look back through each file's git history, restore an old version, and commit.
+
+Nothing leaves the computer. The server listens on `127.0.0.1` only, every call needs a token made at launch, and the page is not allowed to reach the network.
+
+## Use
+
+```bash
+cd ~/some/repo        # or any subfolder, or a folder that is not a repo
+folio start           # prints the address and opens the browser
+folio start --no-open # prints the address only
+```
+
+Ctrl+C stops it. The address holds the token, so open the printed link, not just the port.
+
+| In the page | Does |
+|---|---|
+| Left | Markdown files of the folder (git-ignored files are left out). **New note** creates one. |
+| Middle | The editor. Cmd/Ctrl+S saves. A YAML header at the top of a file shows in its own raw text box. |
+| Right | The file's timeline. Click a commit to see that version; **Show changes**, **Restore this version**, and **Commit this file** live here. |
+
+## Build and install
+
+Needs cargo, Node 22 and git. Running needs only the binary and git.
+
+```bash
+npm --prefix web ci
+npm --prefix web run build     # writes web/dist/*.gz, which the binary embeds
+cargo install --path .         # puts folio in ~/.cargo/bin
+```
+
+The built page is not committed, so run the web build before any `cargo build`. The release binary is about 1.6 MB.
+
+## Tests
+
+```bash
+cargo test                     # path guard, token, and the API against temp git repos
+cargo clippy --all-targets -- -D warnings
+npm --prefix web test          # block-level save, git output parsing
+```
+
+## How a save works
+
+A WYSIWYG editor normally rewrites the whole file in its own style, which fills `git diff` with noise. folio saves block by block instead:
+
+1. A block you did not change keeps its exact bytes, also when you drag it somewhere else.
+2. Text the editor does not show (link definitions such as `[id]: https://…`) is never dropped.
+3. Only changed or new blocks are written in the editor's style. In a changed table, only the changed rows are.
+4. If folio cannot line a file up with the editor block by block, the file opens read-only and says why. "Edit anyway" means a save rewrites the whole file.
+5. Before writing, the result is read back and must equal what the editor shows. If it does not, folio asks before it writes the editor's whole output.
+
+A save is refused when the file changed on disk after you opened it; you then choose which version to keep. Restore writes the old version byte for byte and commits nothing.
+
+## Known limits
+
+- **A list is one block.** Editing one item rewrites that list in the editor's style (the file's own bullet mark is kept).
+- **An edited block takes the editor's style:** `===` headings become `#`, `~~~` and indented code become ```` ``` ````, a two-space line break becomes a backslash, some `*` and `[` get a backslash, entities such as `&copy;` become the character, and reference links in that paragraph become inline links.
+- **An edited code block loses what follows the language** on its fence line (`js title="x"` becomes `js`).
+- **Resizing an image** writes the size into its alt text (`alt|0.75`).
+- **A file that starts with a `---` rule** and has a second `---` line is read as having a YAML header.
+- **Remote images stay blank**, because the page may not reach the network. Images inside the folder are shown.
+- **Math is not rendered**; it stays as text and is saved unchanged.
+- **Diagrams** use the small mermaid build: no mindmap or architecture diagrams.
+- **New blocks are written with `\n`**, also in a file that uses `\r\n`.
+- **The changed-on-disk check** compares time and size. On a disk with one-second timestamps, a same-size change in the same second is not seen.
+- **A local program** (not a web page) that sends a request with a huge `Content-Length` can stop the server.
+- **Not built:** rename, delete or move a file; image upload; search; wiki-links; compare two arbitrary commits; dark theme; a `--port` flag.
+
+## Layout
+
+| Path | Holds |
+|---|---|
+| `src/main.rs` | the CLI and the server: routes, path guard, git calls |
+| `tests/api.rs` | starts the real binary against temp git repos |
+| `web/src/main.js` | the page: file tree, editor, timeline |
+| `web/src/splice.js` | the block-level save |
+| `web/src/gitparse.js` | reads `git log` and word-diff output |
+| `docs/superpowers/specs/` | the design |

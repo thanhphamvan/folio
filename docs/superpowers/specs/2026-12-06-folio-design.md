@@ -156,3 +156,20 @@ The browser checks I will drive myself where the browser tooling allows; anythin
 ## Not building (nobody asked)
 
 Rename / delete / move files, image upload or paste, search across files, wiki-links and backlinks, compare two arbitrary commits, rendered (rich) diff, live reload by file watching, dark theme, `--port` flag, cross-compiled binaries for other OSes (the code stays portable; build per machine with `cargo build --release`), mixed CRLF handling (new blocks are written with `\n`).
+
+## What the spike changed (2026-12-06)
+
+These findings replace the matching lines above.
+
+| Finding | Effect |
+|---|---|
+| `renderPreview(language, content, applyPreview)` exists and mermaid draws under the page policy with no outside request | as designed |
+| `preserveSource` is not in Crepe 7.23.1 | `splice.js` stays |
+| The small mermaid build only works as a classic script | a fourth embedded file, `/mermaid.js`, loaded the first time a diagram is shown |
+| Crepe's image block keeps the alt text (it adds `|ratio` only after a resize) | the image block stays on; its `proxyDomURL` hook points local images at `/raw/` |
+| The editor drops link definitions and blank-only paragraphs, so block counts differ | each source block is checked alone to see whether the editor shows it; hidden blocks stay attached to the block before them |
+| The editor pads table cells and writes `*` bullets | table padding is turned off and a changed table reuses the original line of every unchanged row; the bullet and rule marks are read from the file |
+| A list is one block | editing one item rewrites that list; listed under known limits |
+| `tiny_http` reads an unread request body when it answers | a refused request with a body is answered on its own thread, so the main loop never waits |
+
+Measured: page 357 kB + mermaid 822 kB gzipped, release binary 1.6 MB.
