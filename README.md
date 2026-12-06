@@ -79,7 +79,7 @@ npm --prefix web test          # block-level save, git output parsing
 CI (`.github/workflows/ci.yml`) runs the tests on Linux and then builds the six targets. Each build that its runner can run must start, serve the page and list the files. A tag that starts with `v` also publishes a release: the six archives, `SHA256SUMS.txt`, and notes that name the commit and list the changes since the tag before.
 
 ```bash
-git tag v0.1.0 && git push origin v0.1.0
+git tag v1.0.0 && git push origin v1.0.0
 ```
 
 ## How a save works
