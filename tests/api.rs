@@ -1,0 +1,556 @@
+use std::fs;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpStream;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::Duration;
+
+static NEXT: AtomicU32 = AtomicU32::new(0);
+
+struct Dir(PathBuf);
+
+impl Dir {
+    fn plain() -> Dir {
+        let n = NEXT.fetch_add(1, Ordering::SeqCst);
+        let path = std::env::temp_dir().join(format!("folio-test-{}-{n}", std::process::id()));
+        fs::create_dir_all(&path).unwrap();
+        Dir(path.canonicalize().unwrap())
+    }
+
+    fn repo() -> Dir {
+        let dir = Dir::plain();
+        dir.git(&["init", "-q", "-b", "main"]);
+        for (key, value) in [
+            ("user.name", "Test"),
+            ("user.email", "test@example.com"),
+            ("commit.gpgsign", "false"),
+            ("core.hooksPath", "/dev/null"),
+        ] {
+            dir.git(&["config", key, value]);
+        }
+        dir
+    }
+
+    fn git(&self, args: &[&str]) -> String {
+        let out = Command::new("git")
+            .args(args)
+            .current_dir(&self.0)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).unwrap()
+    }
+
+    fn write(&self, name: &str, text: &str) {
+        let path = self.0.join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+
+    fn read(&self, name: &str) -> String {
+        fs::read_to_string(self.0.join(name)).unwrap()
+    }
+
+    fn commit_all(&self, message: &str) -> String {
+        self.git(&["add", "-A"]);
+        self.git(&["commit", "-q", "-m", message]);
+        self.git(&["rev-parse", "HEAD"]).trim().to_string()
+    }
+}
+
+impl Drop for Dir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+struct Reply {
+    status: u16,
+    head: String,
+    body: Vec<u8>,
+}
+
+impl Reply {
+    fn header(&self, name: &str) -> Option<String> {
+        self.head.lines().find_map(|line| {
+            let (key, value) = line.split_once(':')?;
+            key.eq_ignore_ascii_case(name)
+                .then(|| value.trim().to_string())
+        })
+    }
+
+    fn text(&self) -> String {
+        String::from_utf8(self.body.clone()).unwrap()
+    }
+}
+
+struct Folio {
+    child: Child,
+    port: u16,
+    token: String,
+}
+
+impl Folio {
+    fn start(dir: &Path) -> Folio {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_folio"))
+            .args(["start", "--no-open"])
+            .current_dir(dir)
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+        let url = lines
+            .find_map(|line| {
+                let line = line.unwrap();
+                line.find("http://127.0.0.1:")
+                    .map(|at| line[at..].trim().to_string())
+            })
+            .expect("folio printed no url");
+        let rest = url.strip_prefix("http://127.0.0.1:").unwrap();
+        let (port, token) = rest.split_once("/#t=").unwrap();
+        Folio {
+            child,
+            port: port.parse().unwrap(),
+            token: token.to_string(),
+        }
+    }
+
+    fn send(&self, method: &str, path: &str, headers: &[(&str, &str)], body: &[u8]) -> Reply {
+        let mut request = format!(
+            "{method} {path} HTTP/1.1\r\nConnection: close\r\nContent-Length: {}\r\n",
+            body.len()
+        );
+        if !headers
+            .iter()
+            .any(|(key, _)| key.eq_ignore_ascii_case("host"))
+        {
+            request += &format!("Host: 127.0.0.1:{}\r\n", self.port);
+        }
+        for (key, value) in headers {
+            request += &format!("{key}: {value}\r\n");
+        }
+        request += "\r\n";
+        let mut stream = TcpStream::connect(("127.0.0.1", self.port)).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        stream.write_all(request.as_bytes()).unwrap();
+        stream.write_all(body).unwrap();
+        let mut raw = Vec::new();
+        stream.read_to_end(&mut raw).unwrap();
+        let split = raw
+            .windows(4)
+            .position(|w| w == b"\r\n\r\n")
+            .expect("no header end");
+        let head = String::from_utf8(raw[..split].to_vec()).unwrap();
+        let status = head.split_whitespace().nth(1).unwrap().parse().unwrap();
+        Reply {
+            status,
+            head,
+            body: raw[split + 4..].to_vec(),
+        }
+    }
+
+    fn call(&self, method: &str, path: &str, headers: &[(&str, &str)], body: &[u8]) -> Reply {
+        let mut all = vec![("X-Token", self.token.as_str())];
+        all.extend_from_slice(headers);
+        self.send(method, path, &all, body)
+    }
+
+    fn get(&self, path: &str) -> Reply {
+        self.call("GET", path, &[], b"")
+    }
+}
+
+impl Drop for Folio {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+#[test]
+fn serves_the_page_with_its_policy() {
+    let dir = Dir::plain();
+    let folio = Folio::start(&dir.0);
+    let page = folio.send("GET", "/", &[], b"");
+    assert_eq!(page.status, 200);
+    assert_eq!(page.header("Content-Encoding").as_deref(), Some("gzip"));
+    assert!(
+        page.header("Content-Security-Policy")
+            .unwrap()
+            .contains("default-src 'none'")
+    );
+    for asset in ["/app.js", "/app.css", "/mermaid.js"] {
+        assert_eq!(folio.send("GET", asset, &[], b"").status, 200, "{asset}");
+    }
+    assert_eq!(folio.send("GET", "/nothing", &[], b"").status, 404);
+}
+
+#[test]
+fn reads_saves_and_detects_a_stale_version() {
+    let dir = Dir::repo();
+    dir.write("ghi chú.md", "# one\n");
+    dir.write("sub/deep.md", "deep\n");
+    dir.write("skip.txt", "no\n");
+    dir.commit_all("first");
+    let folio = Folio::start(&dir.0);
+
+    let files = folio.get("/api/files").text();
+    let names: Vec<&str> = files.split('\0').collect();
+    assert_eq!(names, ["ghi chú.md", "sub/deep.md"]);
+
+    let path = "/api/file?path=ghi%20ch%C3%BA.md";
+    let first = folio.get(path);
+    assert_eq!(first.status, 200);
+    assert_eq!(first.text(), "# one\n");
+    let version = first.header("X-Version").unwrap();
+
+    assert_eq!(folio.call("PUT", path, &[], b"# no version\n").status, 428);
+
+    let saved = folio.call(
+        "PUT",
+        path,
+        &[("X-Version", &version)],
+        "# hai ✓\n".as_bytes(),
+    );
+    assert_eq!(saved.status, 200);
+    assert_eq!(dir.read("ghi chú.md"), "# hai ✓\n");
+    assert_ne!(saved.header("X-Version").unwrap(), version);
+
+    let stale = folio.call("PUT", path, &[("X-Version", &version)], b"# lost\n");
+    assert_eq!(stale.status, 409);
+    assert_eq!(stale.header("X-Version"), saved.header("X-Version"));
+    assert_eq!(dir.read("ghi chú.md"), "# hai ✓\n");
+
+    let log = folio.get("/api/log?path=ghi%20ch%C3%BA.md").text();
+    assert!(log.contains("ghi chú.md"), "{log:?}");
+}
+
+#[test]
+fn creates_a_note_but_never_over_an_existing_one() {
+    let dir = Dir::repo();
+    dir.write("a.md", "kept\n");
+    let folio = Folio::start(&dir.0);
+
+    let made = folio.call(
+        "PUT",
+        "/api/file?path=b.md",
+        &[("X-Version", "new")],
+        b"# b\n",
+    );
+    assert_eq!(made.status, 200);
+    assert_eq!(dir.read("b.md"), "# b\n");
+    assert!(folio.get("/api/files").text().contains("b.md"));
+
+    assert_eq!(
+        folio
+            .call(
+                "PUT",
+                "/api/file?path=a.md",
+                &[("X-Version", "new")],
+                b"gone\n"
+            )
+            .status,
+        409
+    );
+    assert_eq!(dir.read("a.md"), "kept\n");
+
+    assert_eq!(
+        folio
+            .call(
+                "PUT",
+                "/api/file?path=no/c.md",
+                &[("X-Version", "new")],
+                b"x\n"
+            )
+            .status,
+        400
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn keeps_a_symlink_and_the_file_mode() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = Dir::repo();
+    dir.write("real.md", "old\n");
+    fs::set_permissions(dir.0.join("real.md"), fs::Permissions::from_mode(0o600)).unwrap();
+    std::os::unix::fs::symlink("real.md", dir.0.join("link.md")).unwrap();
+    let folio = Folio::start(&dir.0);
+
+    let version = folio
+        .get("/api/file?path=link.md")
+        .header("X-Version")
+        .unwrap();
+    assert_eq!(
+        folio
+            .call(
+                "PUT",
+                "/api/file?path=link.md",
+                &[("X-Version", &version)],
+                b"new\n"
+            )
+            .status,
+        200
+    );
+
+    assert!(
+        fs::symlink_metadata(dir.0.join("link.md"))
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
+    assert_eq!(dir.read("real.md"), "new\n");
+    assert_eq!(
+        fs::metadata(dir.0.join("real.md"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        0o600
+    );
+}
+
+#[test]
+fn history_follows_a_rename_when_started_in_a_subfolder() {
+    let dir = Dir::repo();
+    dir.write("docs/old.md", "one\n");
+    let first = dir.commit_all("first");
+    dir.write("docs/old.md", "one\ntwo\n");
+    let second = dir.commit_all("second");
+    dir.git(&["mv", "docs/old.md", "docs/new.md"]);
+    dir.commit_all("moved");
+    dir.write("docs/new.md", "one\ntwo\nthree\n");
+    let fourth = dir.commit_all("fourth");
+    let folio = Folio::start(&dir.0.join("docs"));
+
+    assert_eq!(folio.get("/api/files").text(), "new.md");
+
+    let log = folio.get("/api/log?path=new.md").text();
+    let records: Vec<&str> = log.split('\x1e').filter(|r| !r.trim().is_empty()).collect();
+    assert_eq!(records.len(), 4, "{log:?}");
+    assert!(records[0].starts_with(&fourth) && records[0].contains("\x1ffourth"));
+    assert!(records[0].trim_end().ends_with("docs/new.md"));
+    assert!(records[3].starts_with(&first) && records[3].trim_end().ends_with("docs/old.md"));
+
+    let shown = folio.get(&format!("/api/show?rev={first}&path=docs/old.md"));
+    assert_eq!((shown.status, shown.text().as_str()), (200, "one\n"));
+
+    let patch = folio
+        .get(&format!("/api/patch?rev={second}&path=docs/old.md"))
+        .text();
+    assert!(patch.contains("\n+two"), "{patch:?}");
+
+    assert_eq!(folio.get("/api/status?path=new.md").text().trim(), "");
+    assert_eq!(folio.get("/api/patch?path=new.md").text().trim(), "");
+    dir.write("docs/new.md", "one\ntwo\nthree\nfour\n");
+    assert!(
+        folio
+            .get("/api/status?path=new.md")
+            .text()
+            .starts_with(" M")
+    );
+    assert!(
+        folio
+            .get("/api/patch?path=new.md")
+            .text()
+            .contains("\n+four")
+    );
+
+    assert_eq!(folio.get("/api/show?rev=HEAD&path=docs/new.md").status, 400);
+    assert_eq!(
+        folio
+            .get(&format!("/api/show?rev={first}&path=../x.md"))
+            .status,
+        400
+    );
+}
+
+#[test]
+fn commits_only_the_named_file() {
+    let dir = Dir::repo();
+    dir.write("a.md", "a\n");
+    dir.write("b.md", "b\n");
+    dir.commit_all("first");
+    dir.write("a.md", "a2\n");
+    dir.write("b.md", "b2\n");
+    dir.git(&["add", "b.md"]);
+    let folio = Folio::start(&dir.0);
+
+    assert_eq!(
+        folio
+            .call("POST", "/api/commit?path=a.md", &[], b"  \n")
+            .status,
+        400
+    );
+
+    let done = folio.call("POST", "/api/commit?path=a.md", &[], "Sửa a".as_bytes());
+    assert_eq!(done.status, 200, "{}", done.text());
+    assert_eq!(
+        dir.git(&["log", "-1", "--format=%s", "--name-only"]).trim(),
+        "Sửa a\n\na.md"
+    );
+    assert_eq!(dir.git(&["status", "--porcelain"]).trim_end(), "M  b.md");
+
+    let nothing = folio.call("POST", "/api/commit?path=a.md", &[], b"again");
+    assert_eq!(nothing.status, 422);
+}
+
+#[test]
+fn commits_a_new_file_in_a_repo_without_commits() {
+    let dir = Dir::repo();
+    dir.write("a.md", "a\n");
+    dir.write("c.md", "c\n");
+    let folio = Folio::start(&dir.0);
+
+    assert_eq!(folio.get("/api/log?path=a.md").text(), "");
+    assert_eq!(folio.get("/api/patch?path=a.md").text(), "");
+    assert!(folio.get("/api/status?path=a.md").text().starts_with("??"));
+
+    let done = folio.call("POST", "/api/commit?path=a.md", &[], b"first note");
+    assert_eq!(done.status, 200, "{}", done.text());
+    assert_eq!(
+        dir.git(&["log", "--format=%s", "--name-only"]).trim(),
+        "first note\n\na.md"
+    );
+    assert!(dir.git(&["status", "--porcelain"]).contains("?? c.md"));
+}
+
+#[test]
+fn lists_markdown_outside_a_repo() {
+    let dir = Dir::plain();
+    dir.write("a.md", "a\n");
+    dir.write("deep/b.markdown", "b\n");
+    dir.write("node_modules/x/c.md", "c\n");
+    dir.write(".hidden/d.md", "d\n");
+    dir.write("e.txt", "e\n");
+    let folio = Folio::start(&dir.0);
+
+    let files = folio.get("/api/files").text();
+    assert_eq!(
+        files.split('\0').collect::<Vec<_>>(),
+        ["a.md", "deep/b.markdown"]
+    );
+    assert_eq!(folio.get("/api/status?path=a.md").status, 404);
+    assert_eq!(folio.get("/api/log?path=a.md").status, 404);
+}
+
+#[test]
+fn refuses_strangers_and_escapes() {
+    let outside = Dir::plain();
+    outside.write("secret.md", "secret\n");
+    let dir = Dir::repo();
+    dir.write("a.md", "a\n");
+    dir.write("pic.svg", "<svg xmlns=\"http://www.w3.org/2000/svg\"/>");
+    dir.write("Cargo.toml", "x\n");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(outside.0.join("secret.md"), dir.0.join("out.md")).unwrap();
+    let folio = Folio::start(&dir.0);
+
+    assert_eq!(folio.send("GET", "/api/files", &[], b"").status, 403);
+    assert_eq!(
+        folio
+            .send("GET", "/api/files", &[("X-Token", "0000")], b"")
+            .status,
+        403
+    );
+    assert_eq!(
+        folio
+            .call("GET", "/api/files", &[("Host", "evil.test")], b"")
+            .status,
+        403
+    );
+    assert_eq!(
+        folio.send("GET", "/", &[("Host", "evil.test")], b"").status,
+        403
+    );
+
+    for path in ["../a.md", "/etc/passwd.md", "Cargo.toml", "a.md%00.md", ""] {
+        assert_eq!(
+            folio.get(&format!("/api/file?path={path}")).status,
+            400,
+            "{path}"
+        );
+    }
+    #[cfg(unix)]
+    assert_eq!(folio.get("/api/file?path=out.md").status, 400);
+    assert_eq!(
+        folio
+            .call(
+                "PUT",
+                "/api/file?path=../b.md",
+                &[("X-Version", "new")],
+                b"x"
+            )
+            .status,
+        400
+    );
+    assert_eq!(
+        folio
+            .call("PUT", "/api/file?path=b.txt", &[("X-Version", "new")], b"x")
+            .status,
+        400
+    );
+
+    assert_eq!(folio.send("GET", "/raw/pic.svg", &[], b"").status, 403);
+    let fetch = [
+        ("Sec-Fetch-Site", "same-origin"),
+        ("Sec-Fetch-Dest", "image"),
+    ];
+    let image = folio.send("GET", "/raw/pic.svg", &fetch, b"");
+    assert_eq!(image.status, 200);
+    assert_eq!(
+        image.header("Content-Type").as_deref(),
+        Some("image/svg+xml")
+    );
+    assert_eq!(
+        image.header("X-Content-Type-Options").as_deref(),
+        Some("nosniff")
+    );
+    assert_eq!(
+        image.header("Content-Security-Policy").as_deref(),
+        Some("sandbox")
+    );
+    assert_eq!(folio.send("GET", "/raw/a.md", &fetch, b"").status, 400);
+    assert_eq!(
+        folio.send("GET", "/raw/../pic.svg", &fetch, b"").status,
+        400
+    );
+}
+
+#[test]
+fn a_stalled_or_oversized_request_does_not_block_the_next_one() {
+    let dir = Dir::repo();
+    dir.write("a.md", "a\n");
+    let folio = Folio::start(&dir.0);
+
+    let mut stalled = TcpStream::connect(("127.0.0.1", folio.port)).unwrap();
+    let head = format!(
+        "PUT /api/file?path=a.md HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nContent-Length: 1000\r\n\r\n",
+        folio.port
+    );
+    stalled.write_all(head.as_bytes()).unwrap();
+    std::thread::sleep(Duration::from_millis(200));
+
+    assert_eq!(folio.get("/api/file?path=a.md").status, 200);
+
+    let mut big = TcpStream::connect(("127.0.0.1", folio.port)).unwrap();
+    let head = format!(
+        "PUT /api/file?path=a.md HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nX-Token: {}\r\nX-Version: new\r\nContent-Length: 99999999\r\n\r\n",
+        folio.port, folio.token
+    );
+    big.write_all(head.as_bytes()).unwrap();
+    big.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    let mut answer = [0u8; 12];
+    big.read_exact(&mut answer).unwrap();
+    assert_eq!(&answer, b"HTTP/1.1 413");
+
+    assert_eq!(folio.get("/api/file?path=a.md").status, 200);
+    drop(stalled);
+}
