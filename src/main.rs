@@ -91,6 +91,18 @@ fn percent_decode(raw: &str) -> Option<String> {
     String::from_utf8(out).ok()
 }
 
+fn percent_encode(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for byte in raw.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-_.~/".contains(&byte) {
+            out.push(byte as char);
+        } else {
+            out += &format!("%{byte:02X}");
+        }
+    }
+    out
+}
+
 fn param(query: &str, name: &str) -> Option<String> {
     query
         .split('&')
@@ -516,33 +528,56 @@ fn fail(message: &str) -> ! {
     std::process::exit(1)
 }
 
+fn repo_of(folder: &Path) -> Option<Repo> {
+    let asked = ["rev-parse", "--show-toplevel", "--show-prefix"];
+    let out = git(folder, false, &asked).filter(|out| out.status.success())?;
+    let said = String::from_utf8(out.stdout).ok()?;
+    let mut lines = said.lines();
+    let top = PathBuf::from(lines.next()?);
+    Some(Repo {
+        top,
+        prefix: lines.next().unwrap_or("").to_string(),
+    })
+}
+
+fn place_of(raw: &str) -> (PathBuf, String) {
+    let found = Path::new(raw).canonicalize().ok();
+    let Some(file) = found.filter(|path| path.is_file() && has_extension(path, MARKDOWN)) else {
+        fail(&format!("{raw} is not a markdown file that exists"))
+    };
+    let folder = file.parent().map(Path::to_path_buf).unwrap_or_default();
+    let top = repo_of(&folder).and_then(|repo| repo.top.canonicalize().ok());
+    let root = top.filter(|top| file.starts_with(top)).unwrap_or(folder);
+    let name = file.strip_prefix(&root).unwrap_or(&file).to_string_lossy();
+    let name = name.replace('\\', "/");
+    (root, name)
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let flags = args.get(1..).unwrap_or_default();
-    if args.first().map(String::as_str) != Some("start")
-        || flags.iter().any(|flag| flag != "--no-open")
-    {
-        eprintln!("usage: folio start [--no-open]");
-        std::process::exit(2);
-    }
-    let root = std::env::current_dir()
-        .and_then(|dir| dir.canonicalize())
-        .unwrap_or_else(|_| fail("cannot read the current folder"));
-    let repo = git(
-        &root,
-        false,
-        &["rev-parse", "--show-toplevel", "--show-prefix"],
-    )
-    .filter(|out| out.status.success())
-    .and_then(|out| {
-        let said = String::from_utf8(out.stdout).ok()?;
-        let mut lines = said.lines();
-        let top = PathBuf::from(lines.next()?);
-        Some(Repo {
-            top,
-            prefix: lines.next().unwrap_or("").to_string(),
-        })
-    });
+    let quiet = args.iter().any(|arg| arg == "--no-open");
+    let words: Vec<&str> = args
+        .iter()
+        .map(String::as_str)
+        .filter(|arg| *arg != "--no-open")
+        .collect();
+    let (root, file) = match words.as_slice() {
+        ["start"] => {
+            let here = std::env::current_dir().and_then(|dir| dir.canonicalize());
+            let root = here.unwrap_or_else(|_| fail("cannot read the current folder"));
+            (root, None)
+        }
+        ["open", path] => {
+            let (root, name) = place_of(path);
+            (root, Some(name))
+        }
+        _ => {
+            eprintln!("usage: folio start [--no-open]");
+            eprintln!("       folio open <file.md> [--no-open]");
+            std::process::exit(2);
+        }
+    };
+    let repo = repo_of(&root);
     let mut random = [0u8; 16];
     if getrandom::fill(&mut random).is_err() {
         fail("the system gave no random bytes for the token");
@@ -552,14 +587,17 @@ fn main() {
     let Some(port) = server.server_addr().to_ip().map(|addr| addr.port()) else {
         fail("cannot read the port")
     };
-    let url = format!("http://127.0.0.1:{port}/#t={token}");
+    let mut url = format!("http://127.0.0.1:{port}/#t={token}");
+    if let Some(name) = &file {
+        url += &format!("&f={}", percent_encode(name));
+    }
     println!("folio: serving {}", root.display());
     if repo.is_none() {
         println!("folio: not a git repository, so no timeline");
     }
     println!("folio: {url}");
     println!("folio: Ctrl+C stops it");
-    if flags.is_empty() {
+    if !quiet {
         open_browser(&url);
     }
     let app = App {
@@ -593,6 +631,14 @@ mod tests {
         assert_eq!(percent_decode("a%2"), None);
         assert_eq!(percent_decode("a%zz"), None);
         assert_eq!(percent_decode("%ff"), None);
+    }
+
+    #[test]
+    fn percent_encoding_keeps_slashes_and_comes_back_whole() {
+        let name = "docs/ghi chú+1 & #2=x.md";
+        let coded = percent_encode(name);
+        assert_eq!(coded, "docs/ghi%20ch%C3%BA%2B1%20%26%20%232%3Dx.md");
+        assert_eq!(percent_decode(&coded).as_deref(), Some(name));
     }
 
     #[test]

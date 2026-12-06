@@ -93,30 +93,37 @@ struct Folio {
     child: Child,
     port: u16,
     token: String,
+    link: String,
 }
 
 impl Folio {
     fn start(dir: &Path) -> Folio {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_folio"))
-            .args(["start", "--no-open"])
-            .current_dir(dir)
-            .stdout(Stdio::piped())
-            .spawn()
-            .unwrap();
+        Folio::run(dir, &["start", "--no-open"], None)
+    }
+
+    fn run(dir: &Path, args: &[&str], tools: Option<&Path>) -> Folio {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_folio"));
+        command.args(args).current_dir(dir).stdout(Stdio::piped());
+        if let Some(tools) = tools {
+            let rest = std::env::var("PATH").unwrap_or_default();
+            command.env("PATH", format!("{}:{rest}", tools.display()));
+        }
+        let mut child = command.spawn().unwrap();
         let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
-        let url = lines
+        let link = lines
             .find_map(|line| {
                 let line = line.unwrap();
                 line.find("http://127.0.0.1:")
                     .map(|at| line[at..].trim().to_string())
             })
             .expect("folio printed no url");
-        let rest = url.strip_prefix("http://127.0.0.1:").unwrap();
-        let (port, token) = rest.split_once("/#t=").unwrap();
+        let rest = link.strip_prefix("http://127.0.0.1:").unwrap();
+        let (port, tail) = rest.split_once("/#t=").unwrap();
         Folio {
             child,
             port: port.parse().unwrap(),
-            token: token.to_string(),
+            token: tail.split('&').next().unwrap().to_string(),
+            link,
         }
     }
 
@@ -553,4 +560,99 @@ fn a_stalled_or_oversized_request_does_not_block_the_next_one() {
 
     assert_eq!(folio.get("/api/file?path=a.md").status, 200);
     drop(stalled);
+}
+
+#[test]
+fn open_serves_the_repo_of_the_file_and_points_the_page_at_it() {
+    let dir = Dir::repo();
+    dir.write("docs/ghi chú+1.md", "# hi\n");
+    dir.write("README.md", "top\n");
+    dir.commit_all("first");
+    let elsewhere = Dir::plain();
+    let file = dir.0.join("docs/ghi chú+1.md");
+    let args = ["open", file.to_str().unwrap(), "--no-open"];
+    let folio = Folio::run(&elsewhere.0, &args, None);
+
+    let name = "docs/ghi%20ch%C3%BA%2B1.md";
+    assert!(
+        folio.link.ends_with(&format!("&f={name}")),
+        "{}",
+        folio.link
+    );
+    assert_eq!(
+        folio.get("/api/files").text(),
+        "README.md\0docs/ghi chú+1.md"
+    );
+    assert_eq!(
+        folio.get(&format!("/api/file?path={name}")).text(),
+        "# hi\n"
+    );
+    let log = folio.get(&format!("/api/log?path={name}")).text();
+    assert!(log.contains("\x1ffirst"), "{log:?}");
+}
+
+#[test]
+fn open_outside_a_repo_serves_the_folder_of_the_file() {
+    let dir = Dir::plain();
+    dir.write("notes/a.md", "a\n");
+    dir.write("other.md", "o\n");
+    let folio = Folio::run(&dir.0, &["open", "notes/a.md", "--no-open"], None);
+
+    assert!(folio.link.ends_with("&f=a.md"), "{}", folio.link);
+    assert_eq!(folio.get("/api/files").text(), "a.md");
+    assert_eq!(folio.get("/api/file?path=a.md").text(), "a\n");
+}
+
+#[test]
+fn open_refuses_what_is_not_a_markdown_file() {
+    let dir = Dir::plain();
+    dir.write("a.txt", "x\n");
+    dir.write("a.md", "a\n");
+    dir.write("folder.md/inside.txt", "x\n");
+    let cases: [&[&str]; 6] = [
+        &["open", "missing.md"],
+        &["open", "a.txt"],
+        &["open", "folder.md"],
+        &["open"],
+        &["open", "a.md", "a.md"],
+        &["nothing"],
+    ];
+    for args in cases {
+        let out = Command::new(env!("CARGO_BIN_EXE_folio"))
+            .args(args)
+            .arg("--no-open")
+            .current_dir(&dir.0)
+            .output()
+            .unwrap();
+        assert!(!out.status.success(), "{args:?}");
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert!(said.contains("folio"), "{args:?}: {said}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn open_hands_its_address_to_the_browser_opener() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = Dir::plain();
+    dir.write("a b.md", "a\n");
+    let tools = Dir::plain();
+    let seen = tools.0.join("seen.txt");
+    for name in ["open", "xdg-open"] {
+        let script = tools.0.join(name);
+        let text = format!("#!/bin/sh\nprintf '%s' \"$1\" > '{}'\n", seen.display());
+        fs::write(&script, text).unwrap();
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let folio = Folio::run(&dir.0, &["open", "a b.md"], Some(&tools.0));
+
+    for _ in 0..40 {
+        if fs::read_to_string(&seen).is_ok_and(|text| !text.is_empty()) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(folio.link.ends_with("&f=a%20b.md"), "{}", folio.link);
+    assert_eq!(fs::read_to_string(&seen).unwrap(), folio.link);
+    assert_eq!(folio.get("/api/file?path=a%20b.md").status, 200);
 }

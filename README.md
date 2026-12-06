@@ -10,9 +10,13 @@ Nothing leaves the computer. The server listens on `127.0.0.1` only, every call 
 cd ~/some/repo        # or any subfolder, or a folder that is not a repo
 folio start           # prints the address and opens the browser
 folio start --no-open # prints the address only
+
+folio open ~/some/repo/docs/plan.md   # from anywhere: opens the browser on that file
 ```
 
-Ctrl+C stops it. The address holds the token, so open the printed link, not just the port.
+`folio open <file>` takes an absolute or relative path to a `.md` or `.markdown` file. It serves the file's whole git repo (or just its folder, when it is not in a repo), so the timeline, links to other notes and images work. `--no-open` works here too.
+
+Ctrl+C stops it. The address holds the token, so open the printed link, not just the port. Every `start` or `open` is its own server with its own port; nothing runs in the background.
 
 | In the page | Does |
 |---|---|
