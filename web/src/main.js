@@ -10,10 +10,12 @@ import { placeholder } from '@milkdown/crepe/feature/placeholder'
 import { table } from '@milkdown/crepe/feature/table'
 import { toolbar } from '@milkdown/crepe/feature/toolbar'
 import { editorViewCtx, parserCtx, remarkCtx, remarkStringifyOptionsCtx, serializerCtx } from '@milkdown/kit/core'
+import { hardbreakSchema } from '@milkdown/kit/preset/commonmark'
 import { remarkGFMPlugin } from '@milkdown/kit/preset/gfm'
 import { Plugin, PluginKey } from '@milkdown/kit/prose/state'
 import { Decoration, DecorationSet } from '@milkdown/kit/prose/view'
-import { $prose } from '@milkdown/kit/utils'
+import { $prose, $remark, $useKeymap } from '@milkdown/kit/utils'
+import { defaultHandlers } from 'mdast-util-to-markdown'
 import '@milkdown/crepe/theme/common/prosemirror.css'
 import '@milkdown/crepe/theme/common/reset.css'
 import '@milkdown/crepe/theme/common/block-edit.css'
@@ -26,6 +28,7 @@ import '@milkdown/crepe/theme/common/placeholder.css'
 import '@milkdown/crepe/theme/common/toolbar.css'
 import '@milkdown/crepe/theme/common/table.css'
 import './style.css'
+import { breaksInCells, cellBreak } from './cells.js'
 import { added } from './changed.js'
 import { parseLog, parsePatch, parseStatus } from './gitparse.js'
 import { cutHeader, splice, styleOf } from './splice.js'
@@ -119,6 +122,22 @@ const marking = $prose(
     }),
 )
 
+const inCell = ($pos) => $pos.depth > 1 && /^table_(cell|header)$/.test($pos.node(-1).type.name)
+
+const cellBreaks = $remark('cellBreaks', () => () => (tree) => breaksInCells(tree))
+const cellKeys = $useKeymap('cellKeys', {
+  BreakInCell: {
+    shortcuts: 'Shift-Enter',
+    priority: 100,
+    command: (ctx) => (state, dispatch) => {
+      const { $from, $to } = state.selection
+      if (!inCell($from) || !$from.sameParent($to)) return false
+      dispatch?.(state.tr.replaceSelectionWith(hardbreakSchema.type(ctx).create(), false).scrollIntoView())
+      return true
+    },
+  },
+})
+
 async function markChanges(row, before) {
   const editor = crepe
   if (row) {
@@ -191,10 +210,15 @@ async function mount(body, readonly) {
     .addFeature(table)
     .addFeature(toolbar)
   crepe.editor.config((ctx) => {
-    ctx.update(remarkStringifyOptionsCtx, (options) => ({ ...options, bullet: style.bullet, rule: style.rule }))
+    ctx.update(remarkStringifyOptionsCtx, (options) => ({
+      ...options,
+      bullet: style.bullet,
+      rule: style.rule,
+      handlers: { ...options.handlers, break: cellBreak(defaultHandlers.break) },
+    }))
     ctx.set(remarkGFMPlugin.options.key, { tablePipeAlign: false })
   })
-  crepe.editor.use(marking)
+  crepe.editor.use(marking).use(cellBreaks).use(cellKeys)
   await crepe.create()
   crepe.setReadonly(readonly)
   crepe.on((listener) => listener.markdownUpdated(refresh))
