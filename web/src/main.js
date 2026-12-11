@@ -184,7 +184,7 @@ async function mount(body, readonly) {
     .addFeature(codeMirror, { previewOnlyByDefault: true, renderPreview, theme: isDark() ? oneDark : [] })
     .addFeature(imageBlock, { proxyDomURL: imageAddress })
     .addFeature(blockEdit)
-    .addFeature(cursor)
+    .addFeature(cursor, { virtual: false })
     .addFeature(linkTooltip)
     .addFeature(listItem)
     .addFeature(placeholder)
