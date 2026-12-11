@@ -319,7 +319,7 @@ async function save() {
   let body = shown
   if (!doc.whole) {
     body = splice(doc.body, doc.spans, doc.keys, blocksOf(shown))
-    if (normalize(body) !== shown) {
+    if (normalize(body) !== normalize(shown)) {
       if (!confirm(`folio cannot keep the untouched parts of this file byte for byte. If you go on, ${REWRITE}\n\nSave anyway?`)) return false
       body = shown
     }
