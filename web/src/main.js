@@ -15,7 +15,7 @@ import { remarkGFMPlugin } from '@milkdown/kit/preset/gfm'
 import { wrapIn } from '@milkdown/kit/prose/commands'
 import { InputRule } from '@milkdown/kit/prose/inputrules'
 import { liftListItem } from '@milkdown/kit/prose/schema-list'
-import { Plugin, PluginKey } from '@milkdown/kit/prose/state'
+import { NodeSelection, Plugin, PluginKey } from '@milkdown/kit/prose/state'
 import { Decoration, DecorationSet } from '@milkdown/kit/prose/view'
 import { $inputRule, $prose, $remark, $useKeymap } from '@milkdown/kit/utils'
 import { defaultHandlers } from 'mdast-util-to-markdown'
@@ -128,7 +128,10 @@ const marking = $prose(
     }),
 )
 
-const inCell = ($pos) => $pos.depth > 1 && /^table_(cell|header)$/.test($pos.node(-1).type.name)
+const CELL = /^table_(cell|header)$/
+const inCell = ($pos) => $pos.depth > 1 && CELL.test($pos.node(-1).type.name)
+const picksWholeCell = (tr) => !tr.docChanged && tr.selection instanceof NodeSelection && CELL.test(tr.selection.$from.parent.type.name)
+const caretInCell = $prose(() => new Plugin({ filterTransaction: (tr) => !picksWholeCell(tr) }))
 
 function lineStart($pos) {
   let start = 0
@@ -279,7 +282,7 @@ async function mount(body, readonly) {
     }))
     ctx.set(remarkGFMPlugin.options.key, { tablePipeAlign: false })
   })
-  crepe.editor.use(marking).use(cellBreaks).use(cellBullet).use(keys)
+  crepe.editor.use(marking).use(caretInCell).use(cellBreaks).use(cellBullet).use(keys)
   await crepe.create()
   crepe.setReadonly(readonly)
   crepe.on((listener) => listener.markdownUpdated(refresh))
