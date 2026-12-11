@@ -1,6 +1,6 @@
 [package]
 name = "folio"
-version = "1.0.1"
+version = "1.1.0"
 edition = "2024"
 description = "A local, private page editor for the markdown in your git repos"
 license = "MIT"
