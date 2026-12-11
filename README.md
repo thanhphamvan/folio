@@ -26,6 +26,7 @@ Ctrl+C stops it. The address holds the token, so open the printed link, not just
 |---|---|
 | Left | Markdown files of the folder (git-ignored files are left out). **New note** creates one. |
 | Middle | The editor. Cmd/Ctrl+S saves. A YAML header at the top of a file shows in its own raw text box. |
+| Lists and tables | `-` and a space at the start of a line starts a bullet list. So does **Bullet list** in the small toolbar over selected text, or Cmd/Ctrl+Shift+8; a second press takes the bullet away. In a table cell, one click puts the caret there, Shift+Enter starts a new line, and `-` and a space at the start of a cell line becomes `•`. |
 | Green marks | A line that is new or edited since the last commit has a faint green background: a paragraph, a heading, a list item, a table cell, a code block. A commit clears the marks. In an old version, the marks show what that commit changed. For a file git does not know, or outside a repo, the marks show what changed since you opened the file. |
 | Right | The file's timeline. It starts closed; **Timeline** in the top bar opens it. Click a commit to see that version; **Show changes**, **Restore this version**, and **Commit this file** live here. |
 | Top bar | **Files** and **Timeline** close and open the two side bars. With a bar closed, the page takes its space, so close both to read on the whole window. The sun or moon button switches between the day and the night theme; the first look follows your system setting. A reload keeps these choices. |
@@ -71,7 +72,7 @@ The built page is not committed, so run the web build before any `cargo build`. 
 ```bash
 cargo test                     # path guard, token, and the API against temp git repos
 cargo clippy --all-targets -- -D warnings
-npm --prefix web test          # block-level save, git output parsing
+npm --prefix web test          # block-level save, git output parsing, new lines in table cells
 ```
 
 ## Releases
@@ -90,7 +91,7 @@ A WYSIWYG editor normally rewrites the whole file in its own style, which fills 
 2. Text the editor does not show (link definitions such as `[id]: https://…`) is never dropped.
 3. Only changed or new blocks are written in the editor's style. In a changed table, only the changed rows are.
 4. If folio cannot line a file up with the editor block by block, the file opens read-only and says why. "Edit anyway" means a save rewrites the whole file.
-5. Before writing, the result is read back and must equal what the editor shows. If it does not, folio asks before it writes the editor's whole output.
+5. Before writing, the result is read back and must give the same page as the editor shows. If it does not, folio asks before it writes the editor's whole output.
 
 A save is refused when the file changed on disk after you opened it; you then choose which version to keep. Restore writes the old version byte for byte and commits nothing.
 
@@ -98,6 +99,7 @@ A save is refused when the file changed on disk after you opened it; you then ch
 
 - **A list is one block.** Editing one item rewrites that list in the editor's style (the file's own bullet mark is kept).
 - **An edited block takes the editor's style:** `===` headings become `#`, `~~~` and indented code become ```` ``` ````, a two-space line break becomes a backslash, some `*` and `[` get a backslash, entities such as `&copy;` become the character, and reference links in that paragraph become inline links.
+- **A table cell holds no real list and no real new line**, because a markdown table row is one line. A new line in a cell is saved as `<br>` and a bullet as the character `•`: `• one<br>• two`. `<br/>` and `<br />` are read as a new line too and become `<br>` when their row is edited. A new line at the end of a cell is not saved. Outside a table, `<br>` stays text.
 - **An edited code block loses what follows the language** on its fence line (`js title="x"` becomes `js`).
 - **Resizing an image** writes the size into its alt text (`alt|0.75`).
 - **A file that starts with a `---` rule** and has a second `---` line is read as having a YAML header.
@@ -121,6 +123,7 @@ A save is refused when the file changed on disk after you opened it; you then ch
 | `web/src/main.js` | the page: file tree, editor, timeline |
 | `web/src/splice.js` | the block-level save |
 | `web/src/gitparse.js` | reads `git log` and word-diff output |
+| `web/src/cells.js` | new lines in table cells: `<br>` in and out |
 | `.github/workflows/ci.yml` | CI: the tests, the six builds, and the release on a `v*` tag |
 | `docs/superpowers/specs/` | the design |
 | `docs/intro.gif` | the intro at the top of this page |
