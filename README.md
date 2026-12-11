@@ -1,6 +1,6 @@
 # folio
 
-![folio in 24 seconds: run folio start, edit a table cell and see it turn green, commit from the page, open an older version, switch to the night theme](docs/intro.gif)
+![folio in 28 seconds: run folio start, add bullet lines in a table cell, see the changed cells turn green, commit from the page, open an older version, switch to the night theme](docs/intro.gif)
 
 A local, private page editor for the markdown in your git repos. One small binary: `cd` into a folder, run `folio start`, and a browser tab opens where you read and edit markdown as rich blocks (tables, mermaid diagrams), look back through each file's git history, restore an old version, and commit.
 
