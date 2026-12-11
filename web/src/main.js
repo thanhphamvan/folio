@@ -8,13 +8,16 @@ import { linkTooltip } from '@milkdown/crepe/feature/link-tooltip'
 import { listItem } from '@milkdown/crepe/feature/list-item'
 import { placeholder } from '@milkdown/crepe/feature/placeholder'
 import { table } from '@milkdown/crepe/feature/table'
-import { toolbar } from '@milkdown/crepe/feature/toolbar'
+import { keymapRef, toolbar } from '@milkdown/crepe/feature/toolbar'
 import { editorViewCtx, parserCtx, remarkCtx, remarkStringifyOptionsCtx, serializerCtx } from '@milkdown/kit/core'
-import { hardbreakSchema } from '@milkdown/kit/preset/commonmark'
+import { bulletListSchema, hardbreakSchema, listItemSchema } from '@milkdown/kit/preset/commonmark'
 import { remarkGFMPlugin } from '@milkdown/kit/preset/gfm'
+import { wrapIn } from '@milkdown/kit/prose/commands'
+import { InputRule } from '@milkdown/kit/prose/inputrules'
+import { liftListItem } from '@milkdown/kit/prose/schema-list'
 import { Plugin, PluginKey } from '@milkdown/kit/prose/state'
 import { Decoration, DecorationSet } from '@milkdown/kit/prose/view'
-import { $prose, $remark, $useKeymap } from '@milkdown/kit/utils'
+import { $inputRule, $prose, $remark, $useKeymap } from '@milkdown/kit/utils'
 import { defaultHandlers } from 'mdast-util-to-markdown'
 import '@milkdown/crepe/theme/common/prosemirror.css'
 import '@milkdown/crepe/theme/common/reset.css'
@@ -34,6 +37,9 @@ import { parseLog, parsePatch, parseStatus } from './gitparse.js'
 import { cutHeader, splice, styleOf } from './splice.js'
 
 const REWRITE = 'a save rewrites the whole file in the style of the editor.'
+const BULLET = '• '
+const BULLET_ICON =
+  '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><circle cx="4.5" cy="6" r="1.5"/><circle cx="4.5" cy="12" r="1.5"/><circle cx="4.5" cy="18" r="1.5"/><path d="M8.5 5h12v2h-12zm0 6h12v2h-12zm0 6h12v2h-12z"/></svg>'
 const $ = (id) => document.getElementById(id)
 const h = (tag, props = {}, ...kids) => {
   const element = Object.assign(document.createElement(tag), props)
@@ -124,8 +130,51 @@ const marking = $prose(
 
 const inCell = ($pos) => $pos.depth > 1 && /^table_(cell|header)$/.test($pos.node(-1).type.name)
 
+function lineStart($pos) {
+  let start = 0
+  $pos.parent.forEach((node, offset) => {
+    if (node.type.name === 'hardbreak' && offset < $pos.parentOffset) start = offset + 1
+  })
+  return $pos.start() + start
+}
+
+function inBullets($pos) {
+  for (let depth = $pos.depth; depth > 0; depth--) {
+    const name = $pos.node(depth).type.name
+    if (name.endsWith('_list')) return name === 'bullet_list'
+  }
+  return false
+}
+
+function hasBullet(state) {
+  const { $from } = state.selection
+  if (!inCell($from)) return inBullets($from)
+  const at = lineStart($from)
+  return state.doc.textBetween(at, Math.min(at + BULLET.length, $from.end())) === BULLET
+}
+
+const toggleBullet = (ctx) => (state, dispatch) => {
+  const { $from } = state.selection
+  if (!inCell($from)) {
+    const act = inBullets($from) ? liftListItem(listItemSchema.type(ctx)) : wrapIn(bulletListSchema.type(ctx))
+    return act(state, dispatch)
+  }
+  const at = lineStart($from)
+  dispatch?.(hasBullet(state) ? state.tr.delete(at, at + BULLET.length) : state.tr.insertText(BULLET, at))
+  return true
+}
+
 const cellBreaks = $remark('cellBreaks', () => () => (tree) => breaksInCells(tree))
-const cellKeys = $useKeymap('cellKeys', {
+const cellBullet = $inputRule(
+  () =>
+    new InputRule(/[-+*] $/, (state, _match, start, end) => {
+      const $at = state.doc.resolve(start)
+      if (!inCell($at) || ($at.nodeBefore && $at.nodeBefore.type.name !== 'hardbreak')) return null
+      return state.tr.insertText(BULLET, start, end)
+    }),
+)
+const keys = $useKeymap('folioKeys', {
+  ToggleBullet: { shortcuts: 'Mod-Shift-8', command: toggleBullet },
   BreakInCell: {
     shortcuts: 'Shift-Enter',
     priority: 100,
@@ -208,7 +257,19 @@ async function mount(body, readonly) {
     .addFeature(listItem)
     .addFeature(placeholder)
     .addFeature(table)
-    .addFeature(toolbar)
+    .addFeature(toolbar, {
+      buildToolbar: (builder) =>
+        builder.addGroup('list', 'List').addItem('bullet', {
+          icon: BULLET_ICON,
+          label: 'Bullet list',
+          keymap: keymapRef(keys.key, 'ToggleBullet'),
+          active: (ctx) => hasBullet(ctx.get(editorViewCtx).state),
+          onRun: (ctx) => {
+            const view = ctx.get(editorViewCtx)
+            toggleBullet(ctx)(view.state, view.dispatch)
+          },
+        }),
+    })
   crepe.editor.config((ctx) => {
     ctx.update(remarkStringifyOptionsCtx, (options) => ({
       ...options,
@@ -218,7 +279,7 @@ async function mount(body, readonly) {
     }))
     ctx.set(remarkGFMPlugin.options.key, { tablePipeAlign: false })
   })
-  crepe.editor.use(marking).use(cellBreaks).use(cellKeys)
+  crepe.editor.use(marking).use(cellBreaks).use(cellBullet).use(keys)
   await crepe.create()
   crepe.setReadonly(readonly)
   crepe.on((listener) => listener.markdownUpdated(refresh))
