@@ -19,6 +19,7 @@ const MERMAID_JS: &[u8] = include_bytes!(concat!(
 const PAGE_POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 const MAX_BODY: usize = 10 * 1024 * 1024;
 const MARKDOWN: &[&str] = &["md", "markdown"];
+const DOCUMENTS: &[&str] = &["md", "markdown", "odcs", "odcs.yaml", "odcs.yml"];
 const IMAGES: &[(&str, &str)] = &[
     ("png", "image/png"),
     ("jpg", "image/jpeg"),
@@ -129,9 +130,14 @@ fn is_revision(rev: &str) -> bool {
 }
 
 fn has_extension(path: &Path, allowed: &[&str]) -> bool {
-    path.extension()
-        .and_then(|ext| ext.to_str())
-        .is_some_and(|ext| allowed.iter().any(|ok| ok.eq_ignore_ascii_case(ext)))
+    let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+        return false;
+    };
+    let name = name.to_ascii_lowercase();
+    allowed.iter().any(|ext| {
+        name.strip_suffix(ext)
+            .is_some_and(|stem| stem.ends_with('.') && stem.len() > 1)
+    })
 }
 
 fn relative<'a>(raw: &'a str, allowed: &[&str]) -> Option<&'a Path> {
@@ -203,7 +209,7 @@ fn walk(folder: &Path, base: &Path, found: &mut Vec<String>) {
         if is_dir && !name.starts_with('.') && name != "node_modules" && name != "target" {
             walk(&path, base, found);
         } else if !is_dir
-            && has_extension(&path, MARKDOWN)
+            && has_extension(&path, DOCUMENTS)
             && path.is_file()
             && let Ok(rel) = path.strip_prefix(base)
         {
@@ -226,6 +232,9 @@ fn files(app: &App) -> Reply {
                 "--",
                 "*.md",
                 "*.markdown",
+                ":(icase)*.odcs",
+                ":(icase)*.odcs.yaml",
+                ":(icase)*.odcs.yml",
             ],
         );
         let Some(listed) = listed else {
@@ -234,7 +243,7 @@ fn files(app: &App) -> Reply {
         let all = String::from_utf8_lossy(&listed.stdout).into_owned();
         names.extend(
             all.split('\0')
-                .filter(|n| !n.is_empty() && app.root.join(n).is_file())
+                .filter(|n| has_extension(Path::new(n), DOCUMENTS) && app.root.join(n).is_file())
                 .map(String::from),
         );
     } else {
@@ -246,7 +255,7 @@ fn files(app: &App) -> Reply {
 }
 
 fn read_file(app: &App, raw: &str) -> Reply {
-    let path = match existing(&app.root, raw, MARKDOWN) {
+    let path = match existing(&app.root, raw, DOCUMENTS) {
         Ok(path) => path,
         Err(reply) => return reply,
     };
@@ -316,7 +325,7 @@ fn history(app: &App, route: &str, path: Option<String>, rev: Option<String>) ->
     let Some(repo) = &app.repo else {
         return text(404, "not a git repository");
     };
-    let Some(path) = path.filter(|p| relative(p, MARKDOWN).is_some()) else {
+    let Some(path) = path.filter(|p| relative(p, DOCUMENTS).is_some()) else {
         return text(400, "bad path");
     };
     if rev.as_deref().is_some_and(|rev| !is_revision(rev)) {
@@ -547,8 +556,8 @@ fn repo_of(folder: &Path) -> Option<Repo> {
 
 fn place_of(raw: &str) -> (PathBuf, String) {
     let found = Path::new(raw).canonicalize().ok();
-    let Some(file) = found.filter(|path| path.is_file() && has_extension(path, MARKDOWN)) else {
-        fail(&format!("{raw} is not a markdown file that exists"))
+    let Some(file) = found.filter(|path| path.is_file() && has_extension(path, DOCUMENTS)) else {
+        fail(&format!("{raw} is not an existing Markdown or ODCS file"))
     };
     let folder = file.parent().map(Path::to_path_buf).unwrap_or_default();
     let top = repo_of(&folder).and_then(|repo| repo.top.canonicalize().ok());
@@ -593,7 +602,7 @@ fn main() {
         }
         _ => {
             eprintln!("usage: folio start [--no-open]");
-            eprintln!("       folio open <file.md> [--no-open]");
+            eprintln!("       folio open <file> [--no-open]");
             std::process::exit(2);
         }
     };

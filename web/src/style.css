@@ -363,3 +363,35 @@ body:has(> aside[hidden]) #editor .milkdown .ProseMirror {
   color: var(--soft);
   font-size: 12px;
 }
+
+.contract {
+  margin: 32px auto;
+  padding: 0 24px;
+  max-width: 1040px;
+  overflow-wrap: anywhere;
+}
+
+.contract small,
+.contract strong {
+  color: var(--accent);
+  text-transform: uppercase;
+  letter-spacing: .05em;
+  font-size: 12px;
+}
+
+.contract h1 { margin: 6px 0 18px; }
+.contract h2, .contract details { margin-top: 32px; }
+.contract summary { cursor: pointer; }
+.contract div, .contract pre { overflow: auto; }
+.contract pre { padding: 16px; }
+.contract pre, .contract th { background: var(--panel); }
+.contract table { border-collapse: collapse; width: 100%; }
+.contract th, .contract td {
+  text-align: left;
+  vertical-align: top;
+  padding: 10px;
+  border: 1px solid var(--line);
+  min-width: 9em;
+  white-space: pre-line;
+}
+.contract td:first-child { font-family: monospace; }

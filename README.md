@@ -6,6 +6,8 @@ A local, private page editor for the markdown in your git repos. One small binar
 
 Nothing leaves the computer. The server listens on `127.0.0.1` only, every call needs a token made at launch, and the page is not allowed to reach the network.
 
+When an LLM writes code, developers still need to check what changed and who it affects. Folio now brings read-only ODCS data contracts into the same local workspace as your project docs and Git history. If a generated change makes a field required, you can trace when the contract changed and check whether existing clients can still send valid data.
+
 ## Use
 
 ```bash
@@ -14,9 +16,12 @@ folio start           # prints the address and opens the browser
 folio start --no-open # prints the address only
 
 folio open ~/some/repo/docs/plan.md   # from anywhere: opens the browser on that file
+folio open contracts/orders.odcs.yaml
 ```
 
-`folio open <file>` takes an absolute or relative path to a `.md` or `.markdown` file. It serves the file's whole git repo (or just its folder, when it is not in a repo), so the timeline, links to other notes and images work. `--no-open` works here too.
+`folio open <file>` takes an absolute or relative path to a Markdown file (`.md`, `.markdown`) or an ODCS contract (`.odcs`, `.odcs.yaml`, `.odcs.yml`). It serves the file's whole git repo (or just its folder, when it is not in a repo), so the timeline, links to other notes and images work. `--no-open` works here too.
+
+**Open Data Contract Standard (ODCS).** Folio previews YAML contracts with `kind: DataContract` and a `schema` list. Each dataset has a table of fields, types, constraints and descriptions. Expand **Source YAML** for the complete contract. If the preview fails, the source opens automatically. You can inspect history and diffs. Contracts are read-only, and the preview does not validate conformance to the standard.
 
 Ctrl+C stops it. The address holds the token, so open the printed link, not just the port. Every `start` or `open` is its own server; nothing runs in the background.
 
@@ -24,7 +29,7 @@ Ctrl+C stops it. The address holds the token, so open the printed link, not just
 
 | In the page | Does |
 |---|---|
-| Left | Markdown files of the folder (git-ignored files are left out). **New note** creates one. |
+| Left | Markdown files and ODCS contracts in the folder (git-ignored files are left out). **New note** creates one. |
 | Middle | The editor. Cmd/Ctrl+S saves. A YAML header at the top of a file shows in its own raw text box. |
 | Lists and tables | `-` and a space at the start of a line starts a bullet list. So does **Bullet list** in the small toolbar over selected text, or Cmd/Ctrl+Shift+8; a second press takes the bullet away. In a table cell, one click puts the caret there, Shift+Enter starts a new line, and `-` and a space at the start of a cell line becomes `•`. |
 | Green marks | A line that is new or edited since the last commit has a faint green background: a paragraph, a heading, a list item, a table cell, a code block. A commit clears the marks. In an old version, the marks show what that commit changed. For a file git does not know, or outside a repo, the marks show what changed since you opened the file. |
@@ -121,6 +126,7 @@ A save is refused when the file changed on disk after you opened it; you then ch
 | `src/main.rs` | the CLI and the server: routes, path guard, git calls |
 | `tests/api.rs` | starts the real binary against temp git repos |
 | `web/src/main.js` | the page: file tree, editor, timeline |
+| `web/src/odcs.js` | reads ODCS contracts and displays schema tables |
 | `web/src/splice.js` | the block-level save |
 | `web/src/gitparse.js` | reads `git log` and word-diff output |
 | `web/src/cells.js` | new lines in table cells: `<br>` in and out |

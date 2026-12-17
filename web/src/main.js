@@ -31,6 +31,7 @@ import '@milkdown/crepe/theme/common/placeholder.css'
 import '@milkdown/crepe/theme/common/toolbar.css'
 import '@milkdown/crepe/theme/common/table.css'
 import './style.css'
+import { contractView } from './odcs.js'
 import { breaksInCells, cellBreak } from './cells.js'
 import { added } from './changed.js'
 import { parseLog, parsePatch, parseStatus } from './gitparse.js'
@@ -191,6 +192,7 @@ const keys = $useKeymap('folioKeys', {
 })
 
 async function markChanges(row, before) {
+  if (doc.contract) return
   const editor = crepe
   if (row) {
     const response = await api('GET', 'show', { rev: row.sha, path: row.name })
@@ -249,6 +251,11 @@ function imageAddress(url) {
 
 async function mount(body, readonly) {
   if (crepe) await crepe.destroy()
+  if (doc.contract) {
+    crepe = null
+    $('editor').replaceChildren(contractView(h, body))
+    return showPage()
+  }
   $('editor').replaceChildren()
   const style = styleOf(body)
   crepe = new CrepeBuilder({ root: $('editor'), defaultValue: body })
@@ -335,14 +342,17 @@ async function openFile(path) {
   const response = await api('GET', 'file', { path })
   if (!response.ok) return note(`Cannot open ${path}: ${await response.text()}`)
   const { text, valid } = decode(await response.arrayBuffer())
-  const { header, body } = cutHeader(text)
+  const contract = /\.odcs(?:\.ya?ml)?$/i.test(path)
+  const { header, body } = contract ? { header: '', body: text } : cutHeader(text)
   viewing = null
-  doc = { path, version: response.headers.get('X-Version'), header, whole: false, locked: true, opened: body, rows: [] }
+  doc = { path, contract, body, version: response.headers.get('X-Version'), header, whole: false, locked: true, opened: body, rows: [] }
   await mount(body, true)
-  Object.assign(doc, mapSource(body), { body })
+  if (!contract) Object.assign(doc, mapSource(body))
   showHeader(header, !valid)
   if (!valid) {
     note('This file is not valid UTF-8, so it is read-only here.')
+  } else if (contract) {
+    note()
   } else if (!doc.mapped) {
     note(`folio cannot line this file up with the editor block by block. If you edit it, ${REWRITE}`, ['Edit anyway', unlockWhole])
   } else {
@@ -438,7 +448,7 @@ async function loadFiles() {
   if (!response.ok) return note('Open the link that "folio start" printed: this page needs its token.')
   const listed = await response.text()
   const paths = listed ? listed.split('\0') : []
-  $('files').replaceChildren(paths.length ? fileTree(paths) : h('p', { textContent: 'No markdown files here yet.' }))
+  $('files').replaceChildren(paths.length ? fileTree(paths) : h('p', { textContent: 'No Markdown or ODCS files here yet.' }))
   refresh()
 }
 
@@ -475,15 +485,14 @@ async function loadTimeline() {
   const state = parseStatus(await status.text())
   const rows = parseLog(await log.text())
   const words = { clean: 'no changes since the last commit', changed: 'changed, not committed', new: 'new, not committed' }
-  const message = h('input', { type: 'text', placeholder: 'Commit message', ariaLabel: 'Commit message' })
-  const tools =
-    state === 'clean'
-      ? []
-      : [
-          h('button', { type: 'button', textContent: 'Show changes', onclick: guard(() => showWorkingChanges(state)) }),
-          message,
-          h('button', { type: 'button', textContent: 'Commit this file', onclick: guard(() => commit(message.value)) }),
-        ]
+  const tools = []
+  if (state !== 'clean') {
+    tools.push(h('button', { type: 'button', textContent: 'Show changes', onclick: guard(() => showWorkingChanges(state)) }))
+    if (!doc.contract) {
+      const message = h('input', { type: 'text', placeholder: 'Commit message', ariaLabel: 'Commit message' })
+      tools.push(message, h('button', { type: 'button', textContent: 'Commit this file', onclick: guard(() => commit(message.value)) }))
+    }
+  }
   const backToWork = () => (viewing ? openFile(path) : showPageAndClear())
   $('working').replaceChildren(rowButton('', 'Working copy', words[state], backToWork), ...tools)
   $('commits').replaceChildren(
@@ -536,7 +545,8 @@ async function view(row) {
   const response = await api('GET', 'show', { rev: row.sha, path: row.name })
   if (!response.ok) return note(`Cannot read that version: ${await response.text()}`)
   const bytes = await response.arrayBuffer()
-  const { header, body } = cutHeader(decode(bytes).text)
+  const text = decode(bytes).text
+  const { header, body } = doc.contract ? { header: '', body: text } : cutHeader(text)
   viewing = { ...row, bytes }
   await mount(body, true)
   showHeader(header, true)
@@ -551,7 +561,7 @@ function viewBanner() {
     `Version ${viewing.sha.slice(0, 7)} of ${stamp(viewing.date)}: ${viewing.subject}`,
     ['Back to the working copy', () => openFile(doc.path)],
     ['Show changes', showCommitChanges],
-    ['Restore this version', restore],
+    ...(doc.contract ? [] : [['Restore this version', restore]]),
   )
 }
 

@@ -112,6 +112,7 @@ jobs:
           (cd dist && sha256sum folio-* > SHA256SUMS.txt)
           before=$(git describe --tags --abbrev=0 "$TAG^" 2> /dev/null || true)
           {
+            git for-each-ref --format='%(contents:body)' "refs/tags/$TAG"
             echo "Built from commit $(git rev-parse "$TAG^{commit}")."
             echo
             echo "## Changes${before:+ since $before}"

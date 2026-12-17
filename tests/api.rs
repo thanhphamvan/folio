@@ -747,3 +747,52 @@ fn with_every_port_taken_folio_names_each_one_and_stops() {
         assert!(said.contains(&format!("  {port}: ")), "{port} in {said}");
     }
 }
+
+#[test]
+fn opens_contracts_with_read_only_history() {
+    let dir = Dir::repo();
+    let yaml = "kind: DataContract\nschema: []\n";
+    dir.write("data/orders.odcs.yaml", yaml);
+    dir.write("other.yaml", "private");
+    dir.write("a.odcs", yaml);
+    dir.write("b.ODCS.YML", yaml);
+    let sha = dir.commit_all("contract");
+    let folio = Folio::run(
+        &dir.0,
+        &["open", "data/orders.odcs.yaml", "--no-open"],
+        None,
+    );
+    assert_eq!(
+        folio.get("/api/files").text(),
+        "a.odcs\0b.ODCS.YML\0data/orders.odcs.yaml"
+    );
+    assert_eq!(folio.get("/api/file?path=other.yaml").status, 400);
+    let path = "/api/file?path=data/orders.odcs.yaml";
+    let file = folio.get(path);
+    assert_eq!(file.text(), yaml);
+    assert_eq!(
+        folio
+            .get(&format!("/api/show?rev={sha}&path=data/orders.odcs.yaml"))
+            .text(),
+        yaml
+    );
+    let version = file.header("X-Version").unwrap();
+    assert_eq!(
+        folio
+            .call("PUT", path, &[("X-Version", &version)], b"oops")
+            .status,
+        400
+    );
+    assert_eq!(
+        folio
+            .call(
+                "POST",
+                "/api/commit?path=data/orders.odcs.yaml",
+                &[],
+                b"oops"
+            )
+            .status,
+        400
+    );
+    assert_eq!(dir.read("data/orders.odcs.yaml"), yaml);
+}

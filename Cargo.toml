@@ -1,8 +1,8 @@
 [package]
 name = "folio"
-version = "1.1.0"
+version = "1.2.0"
 edition = "2024"
-description = "A local, private page editor for the markdown in your git repos"
+description = "A local Markdown editor and ODCS data contract viewer for Git repositories"
 license = "MIT"
 repository = "https://github.com/thanhphamvan/folio"
 
