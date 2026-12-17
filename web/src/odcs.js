@@ -8,12 +8,18 @@ export function parseContract(text) {
   return contract
 }
 
+// Examples may be scalars or objects; BigInt (intAsBigInt) has no JSON form.
+const show = value => typeof value === 'object' && value !== null
+  ? JSON.stringify(value, (_, v) => typeof v === 'bigint' ? v.toString() : v)
+  : String(value)
+
 export function* fields(properties = [], prefix = '') {
   for (const field of properties) {
     const name = prefix + (field.name ?? field.physicalName ?? '—')
     const type = [field.logicalType, field.physicalType].filter(Boolean).join(' / ')
     const rules = [field.primaryKey && 'Primary key', field.required && 'Required', field.unique && 'Unique']
-    yield [name, type, rules.filter(Boolean).join(', '), field.description ?? '']
+    const examples = (field.examples ?? []).map(show).join(', ')
+    yield [name, type, rules.filter(Boolean).join(', '), field.description ?? '', examples]
     yield* fields(field.properties, name + '.')
     yield* fields(field.items?.properties, name + '[].')
   }
@@ -37,7 +43,7 @@ export function contractView(h, text) {
     for (const object of data.schema) {
       article.append(h('h2', {}, object.name ?? object.physicalName ?? 'Schema'))
       if (object.description) article.append(h('p', {}, object.description))
-      const head = ['Field', 'Type', 'Constraints', 'Description']
+      const head = ['Field', 'Type', 'Constraints', 'Description', 'Examples']
       const table = h('table', {}, h('thead', {}, h('tr', {}, ...head.map(label => h('th', {}, label)))))
       const body = h('tbody')
       for (const row of fields(object.properties)) {

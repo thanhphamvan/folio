@@ -14,6 +14,7 @@ schema:
         physicalType: bigint
         primaryKey: true
         required: true
+        examples: [1, 20000000000000000000]
       - name: lines
         items:
           properties:
@@ -21,9 +22,9 @@ schema:
               description: Item code
 `)
   assert.deepEqual([...fields(data.schema[0].properties)], [
-    ['id', 'integer / bigint', 'Primary key, Required', ''],
-    ['lines', '', '', ''],
-    ['lines[].sku', '', '', 'Item code'],
+    ['id', 'integer / bigint', 'Primary key, Required', '', '1, 20000000000000000000'],
+    ['lines', '', '', '', ''],
+    ['lines[].sku', '', '', 'Item code', ''],
   ])
 })
 
