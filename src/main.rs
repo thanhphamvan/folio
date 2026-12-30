@@ -1,3 +1,7 @@
+use hmac::{Hmac, KeyInit, Mac};
+use hpke::{Deserializable, Kem as _, OpModeR, OpModeS, PskBundle, Serializable};
+use sha2::{Digest, Sha256};
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, File, Metadata, OpenOptions};
 use std::io::{ErrorKind, Read, Write};
 use std::path::{Component, Path, PathBuf};
@@ -30,6 +34,14 @@ const IMAGES: &[(&str, &str)] = &[
 ];
 const PORTS: std::ops::RangeInclusive<u16> = 4610..=4621;
 const LOG_FORMAT: &str = "--format=%x1e%H%x1f%aI%x1f%an%x1f%s";
+const POINT: usize = 65;
+
+type Kem = hpke::kem::DhP256HkdfSha256;
+type Kdf = hpke::kdf::HkdfSha256;
+type Aead = hpke::aead::AesGcm256;
+type PublicKey = <Kem as hpke::Kem>::PublicKey;
+type PrivateKey = <Kem as hpke::Kem>::PrivateKey;
+type Encapped = <Kem as hpke::Kem>::EncappedKey;
 
 struct App {
     root: PathBuf,
@@ -41,6 +53,14 @@ struct App {
 struct Repo {
     top: PathBuf,
     prefix: String,
+}
+
+struct Vault {
+    private: PrivateKey,
+    public: PublicKey,
+    keychain: HashMap<String, PublicKey>,
+    // shortcut: keeps 65 bytes per message until folio stops, use a time window if one runs for months
+    seen: HashSet<Vec<u8>>,
 }
 
 struct Reply {
@@ -103,6 +123,17 @@ fn percent_encode(raw: &str) -> String {
         }
     }
     out
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn unhex(raw: &str) -> Option<Vec<u8>> {
+    raw.as_bytes()
+        .chunks(2)
+        .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok())
+        .collect()
 }
 
 fn param(query: &str, name: &str) -> Option<String> {
@@ -436,7 +467,141 @@ fn body(request: &mut Request, consumed: &mut bool) -> Result<Vec<u8>, Reply> {
     }
 }
 
-fn handle(app: &App, request: &mut Request, consumed: &mut bool) -> Reply {
+fn call(
+    app: &App,
+    method: Method,
+    route: &str,
+    query: &str,
+    wanted: Option<&str>,
+    body: impl FnOnce() -> Result<Vec<u8>, Reply>,
+) -> Reply {
+    let target = param(query, "path");
+    match (method, route) {
+        (Method::Get, "files") => files(app),
+        (Method::Get, "file") => read_file(app, target.as_deref().unwrap_or("")),
+        (Method::Put, "file") => match body() {
+            Ok(bytes) => write_file(app, target.as_deref().unwrap_or(""), wanted, &bytes),
+            Err(reply) => reply,
+        },
+        (Method::Get, "log" | "status" | "patch" | "show") => {
+            history(app, route, target, param(query, "rev"))
+        }
+        (Method::Post, "commit") => match body() {
+            Ok(bytes) => commit(app, target, &bytes),
+            Err(reply) => reply,
+        },
+        _ => text(404, "not found"),
+    }
+}
+
+fn binary(body: Vec<u8>) -> Reply {
+    Reply {
+        status: 200,
+        kind: "application/octet-stream",
+        headers: Vec::new(),
+        body,
+    }
+}
+
+// The token is mixed into every key, so a proxy that swaps the public keys still reads nothing.
+fn psk(token: &str) -> PskBundle<'_> {
+    PskBundle::new(token.as_bytes(), b"folio token").expect("the token is never empty")
+}
+
+fn register(vault: &mut Vault, token: &str, key: Option<String>, proof: Option<String>) -> Reply {
+    let key = key.and_then(|key| unhex(&key)).unwrap_or_default();
+    let proof = proof.and_then(|proof| unhex(&proof)).unwrap_or_default();
+    let mut mac =
+        Hmac::<Sha256>::new_from_slice(token.as_bytes()).expect("HMAC takes a key of any length");
+    mac.update(&key);
+    if mac.verify_slice(&proof).is_err() {
+        return text(403, "bad proof");
+    }
+    let Ok(public) = PublicKey::from_bytes(&key) else {
+        return text(400, "not a P-256 public key");
+    };
+    let id = hex(&Sha256::digest(&key));
+    vault.keychain.insert(id.clone(), public);
+    binary(vault.public.to_bytes().to_vec()).with("X-Id", id)
+}
+
+fn unseal(vault: &Vault, token: &str, id: &str, sealed: &[u8]) -> Option<Vec<u8>> {
+    let (point, sealed) = sealed.split_at_checked(POINT)?;
+    hpke::single_shot_open::<Aead, Kdf, Kem>(
+        &OpModeR::Psk(psk(token)),
+        &vault.private,
+        &Encapped::from_bytes(point).ok()?,
+        b"folio request",
+        sealed,
+        id.as_bytes(),
+    )
+    .ok()
+}
+
+fn seal(token: &str, client: &PublicKey, asked: &[u8], reply: Reply) -> Reply {
+    let version = reply.headers.iter().find(|(name, _)| *name == "X-Version");
+    let version = version.map_or("", |(_, value)| value);
+    let mut plain = format!("{}\n{}\n{version}\n", reply.status, reply.kind).into_bytes();
+    plain.extend(reply.body);
+    let sealed = hpke::single_shot_seal::<Aead, Kdf, Kem>(
+        &OpModeS::Psk(psk(token)),
+        client,
+        b"folio reply",
+        &plain,
+        asked,
+    );
+    match sealed {
+        Ok((point, sealed)) => binary([point.to_bytes().as_slice(), &sealed].concat()),
+        Err(_) => text(500, "could not encrypt the answer"),
+    }
+}
+
+fn unpack(app: &App, plain: &[u8]) -> Option<Reply> {
+    let mut parts = plain.splitn(3, |byte| *byte == b'\n');
+    let (method, url) = std::str::from_utf8(parts.next()?).ok()?.split_once(' ')?;
+    let wanted = std::str::from_utf8(parts.next()?).ok()?;
+    let wanted = Some(wanted).filter(|wanted| !wanted.is_empty());
+    let body = parts.next()?;
+    let (route, query) = url.split_once('?').unwrap_or((url, ""));
+    let method: Method = method.parse().ok()?;
+    Some(match route.strip_prefix("raw/") {
+        Some(rest) if method == Method::Get => image(app, rest, true),
+        _ => call(app, method, route, query, wanted, || Ok(body.to_vec())),
+    })
+}
+
+fn sealed(
+    app: &App,
+    vault: &mut Vault,
+    request: &mut Request,
+    id: Option<String>,
+    consumed: &mut bool,
+) -> Reply {
+    let id = id.unwrap_or_default();
+    let Some(client) = vault.keychain.get(&id).cloned() else {
+        return text(403, "unknown id");
+    };
+    let message = match body(request, consumed) {
+        Ok(message) => message,
+        Err(reply) => return reply,
+    };
+    let Some(plain) = unseal(vault, &app.token, &id, &message) else {
+        return text(403, "could not decrypt the message");
+    };
+    let asked = message[..POINT].to_vec();
+    if !vault.seen.insert(asked.clone()) {
+        return text(403, "this message was sent before");
+    }
+    let reply = unpack(app, &plain).unwrap_or_else(|| text(400, "bad message"));
+    seal(&app.token, &client, &asked, reply)
+}
+
+fn handle(
+    app: &App,
+    vault: &mut Option<Vault>,
+    request: &mut Request,
+    consumed: &mut bool,
+) -> Reply {
     let header = |name: &str| {
         let found = request
             .headers()
@@ -447,9 +612,12 @@ fn handle(app: &App, request: &mut Request, consumed: &mut bool) -> Reply {
     let host = header("Host");
     let token = header("X-Token");
     let wanted = header("X-Version");
-    let same_origin_image = header("Sec-Fetch-Site").as_deref() == Some("same-origin")
+    let (id, key, proof) = (header("X-Id"), header("X-Key"), header("X-Proof"));
+    let same_origin_image = vault.is_none()
+        && header("Sec-Fetch-Site").as_deref() == Some("same-origin")
         && header("Sec-Fetch-Dest").as_deref() == Some("image");
-    if !host.is_some_and(|host| app.hosts.contains(&host)) {
+    // A tunnel has its own host name. With a vault, nothing but the empty page answers without the token.
+    if vault.is_none() && !host.is_some_and(|host| app.hosts.contains(&host)) {
         return text(403, "bad host");
     }
     let url = request.url().to_string();
@@ -458,8 +626,15 @@ fn handle(app: &App, request: &mut Request, consumed: &mut bool) -> Reply {
     if method == Method::Get {
         match path {
             "/" => {
-                return asset(INDEX, "text/html; charset=utf-8")
-                    .with("Content-Security-Policy", PAGE_POLICY);
+                let page = asset(INDEX, "text/html; charset=utf-8");
+                return match vault {
+                    None => page.with("Content-Security-Policy", PAGE_POLICY),
+                    // An img address would show the file name to a proxy, so the browser must block it.
+                    Some(_) => page.with(
+                        "Content-Security-Policy",
+                        PAGE_POLICY.replace("img-src 'self'", "img-src"),
+                    ),
+                };
             }
             "/app.js" => return asset(APP_JS, "text/javascript; charset=utf-8"),
             "/app.css" => return asset(APP_CSS, "text/css; charset=utf-8"),
@@ -473,31 +648,19 @@ fn handle(app: &App, request: &mut Request, consumed: &mut bool) -> Reply {
     let Some(route) = path.strip_prefix("/api/") else {
         return text(404, "not found");
     };
+    if let Some(vault) = vault {
+        return match (method, route) {
+            (Method::Post, "key") => register(vault, &app.token, key, proof),
+            (Method::Post, "sealed") => sealed(app, vault, request, id, consumed),
+            _ => text(403, "this folio takes encrypted messages only"),
+        };
+    }
     if !token.is_some_and(|token| same(token.as_bytes(), app.token.as_bytes())) {
         return text(403, "bad token");
     }
-    let target = param(query, "path");
-    match (method, route) {
-        (Method::Get, "files") => files(app),
-        (Method::Get, "file") => read_file(app, target.as_deref().unwrap_or("")),
-        (Method::Put, "file") => match body(request, consumed) {
-            Ok(bytes) => write_file(
-                app,
-                target.as_deref().unwrap_or(""),
-                wanted.as_deref(),
-                &bytes,
-            ),
-            Err(reply) => reply,
-        },
-        (Method::Get, "log" | "status" | "patch" | "show") => {
-            history(app, route, target, param(query, "rev"))
-        }
-        (Method::Post, "commit") => match body(request, consumed) {
-            Ok(bytes) => commit(app, target, &bytes),
-            Err(reply) => reply,
-        },
-        _ => text(404, "not found"),
-    }
+    call(app, method, route, query, wanted.as_deref(), || {
+        body(request, consumed)
+    })
 }
 
 fn respond(request: Request, reply: Reply) {
@@ -585,10 +748,11 @@ fn listen() -> (Server, u16) {
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let quiet = args.iter().any(|arg| arg == "--no-open");
+    let encrypt = args.iter().any(|arg| arg == "--encrypt");
     let words: Vec<&str> = args
         .iter()
         .map(String::as_str)
-        .filter(|arg| *arg != "--no-open")
+        .filter(|arg| !["--no-open", "--encrypt"].contains(arg))
         .collect();
     let (root, file) = match words.as_slice() {
         ["start"] => {
@@ -601,25 +765,30 @@ fn main() {
             (root, Some(name))
         }
         _ => {
-            eprintln!("usage: folio start [--no-open]");
-            eprintln!("       folio open <file> [--no-open]");
+            eprintln!("usage: folio start [--no-open] [--encrypt]");
+            eprintln!("       folio open <file> [--no-open] [--encrypt]");
             std::process::exit(2);
         }
     };
     let repo = repo_of(&root);
-    let mut random = [0u8; 16];
+    let mut random = [0u8; 32];
     if getrandom::fill(&mut random).is_err() {
         fail("the system gave no random bytes for the token");
     }
-    let token: String = random.iter().map(|byte| format!("{byte:02x}")).collect();
+    let token = hex(&random);
     let (server, port) = listen();
-    let mut url = format!("http://127.0.0.1:{port}/#t={token}");
+    // The page never sends a token named k, only proof that it has it.
+    let name = if encrypt { "k" } else { "t" };
+    let mut url = format!("http://127.0.0.1:{port}/#{name}={token}");
     if let Some(name) = &file {
         url += &format!("&f={}", percent_encode(name));
     }
     say(&format!("serving {}", root.display()));
     if repo.is_none() {
         say("not a git repository, so no timeline");
+    }
+    if encrypt {
+        say("messages are encrypted: the page asks for your private key");
     }
     say(&url);
     say("Ctrl+C stops it");
@@ -632,9 +801,18 @@ fn main() {
         token,
         hosts: [format!("127.0.0.1:{port}"), format!("localhost:{port}")],
     };
+    let mut vault = encrypt.then(|| {
+        let (private, public) = Kem::gen_keypair();
+        Vault {
+            private,
+            public,
+            keychain: HashMap::new(),
+            seen: HashSet::new(),
+        }
+    });
     for mut request in server.incoming_requests() {
         let mut consumed = false;
-        let reply = handle(&app, &mut request, &mut consumed);
+        let reply = handle(&app, &mut vault, &mut request, &mut consumed);
         if consumed || request.body_length().unwrap_or(0) == 0 {
             respond(request, reply);
         } else {
@@ -702,6 +880,14 @@ mod tests {
         assert!(is_revision(&"a".repeat(40)));
         for bad in ["HEAD", "46a8d2", "46A8D2C", "--all", &"a".repeat(41)] {
             assert!(!is_revision(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn hex_comes_back_whole_and_rejects_broken_input() {
+        assert_eq!(unhex(&hex(&[0, 10, 255])), Some(vec![0, 10, 255]));
+        for bad in ["zz", "é", "0g"] {
+            assert_eq!(unhex(bad), None, "{bad}");
         }
     }
 

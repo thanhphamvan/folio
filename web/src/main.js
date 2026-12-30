@@ -35,6 +35,7 @@ import { contractView } from './odcs.js'
 import { breaksInCells, cellBreak } from './cells.js'
 import { added } from './changed.js'
 import { parseLog, parsePatch, parseStatus } from './gitparse.js'
+import { connect, MAKE_KEY, unlock } from './sealed.js'
 import { cutHeader, splice, styleOf } from './splice.js'
 
 const REWRITE = 'a save rewrites the whole file in the style of the editor.'
@@ -49,6 +50,7 @@ const h = (tag, props = {}, ...kids) => {
 }
 const hash = new URLSearchParams(location.hash.slice(1))
 const token = hash.get('t') ?? ''
+const secret = hash.get('k')
 const scheme = matchMedia('(prefers-color-scheme: dark)')
 
 let crepe = null
@@ -57,14 +59,24 @@ let viewing = null
 let mermaidReady = null
 let drawn = 0
 let checking = false
+let pictures = []
+let send = secret ? locked : plain
 
 function api(method, route, query = {}, options = {}) {
   const search = Object.entries(query)
     .map(([key, value]) => `${key}=${encodeURIComponent(value)}`)
     .join('&')
+  return send(method, `${route}?${search}`, options)
+}
+
+function plain(method, url, { version, body }) {
   const headers = { 'X-Token': token }
-  if (options.version) headers['X-Version'] = options.version
-  return fetch(`/api/${route}?${search}`, { method, headers, body: options.body })
+  if (version) headers['X-Version'] = version
+  return fetch(`/api/${url}`, { method, headers, body })
+}
+
+function locked() {
+  throw new Error('this page is locked. Reload it to unlock it with your key.')
 }
 
 function note(text = '', ...actions) {
@@ -249,8 +261,18 @@ function imageAddress(url) {
   return '/raw' + new URL(url, `http://folio.invalid/${folder}${folder ? '/' : ''}`).pathname
 }
 
+async function sealedImage(url) {
+  const address = imageAddress(url)
+  if (!address.startsWith('/raw/')) return address
+  const response = await send('GET', address.slice(1), {})
+  const picture = URL.createObjectURL(await response.blob())
+  pictures.push(picture)
+  return picture
+}
+
 async function mount(body, readonly) {
   if (crepe) await crepe.destroy()
+  for (const picture of pictures.splice(0)) URL.revokeObjectURL(picture)
   if (doc.contract) {
     crepe = null
     $('editor').replaceChildren(contractView(h, body))
@@ -260,7 +282,7 @@ async function mount(body, readonly) {
   const style = styleOf(body)
   crepe = new CrepeBuilder({ root: $('editor'), defaultValue: body })
     .addFeature(codeMirror, { previewOnlyByDefault: true, renderPreview, theme: isDark() ? oneDark : [] })
-    .addFeature(imageBlock, { proxyDomURL: imageAddress })
+    .addFeature(imageBlock, { proxyDomURL: secret ? sealedImage : imageAddress })
     .addFeature(blockEdit)
     .addFeature(cursor, { virtual: false })
     .addFeature(linkTooltip)
@@ -628,7 +650,31 @@ addEventListener('beforeunload', (event) => {
 addEventListener('focus', guard(checkDisk))
 document.addEventListener('visibilitychange', guard(checkDisk))
 
+function askForKey() {
+  if (!crypto.subtle) throw new Error('encrypted messages need an https:// address or localhost.')
+  note('This page is locked. Reload it to unlock it with your key.')
+  $('make-key').textContent = MAKE_KEY
+  $('unlock').showModal()
+  return new Promise((resolve) => {
+    $('unlock').querySelector('form').onsubmit = async (event) => {
+      event.preventDefault()
+      $('refused').textContent = ''
+      try {
+        send = await connect(await unlock(await $('key').files[0].text(), $('passphrase').value), secret)
+      } catch (error) {
+        $('refused').textContent = error.message
+        return
+      }
+      $('passphrase').value = ''
+      $('unlock').close()
+      note()
+      resolve()
+    }
+  })
+}
+
 guard(async () => {
+  if (secret) await askForKey()
   await loadFiles()
   if (hash.get('f')) await openFile(hash.get('f'))
 })()

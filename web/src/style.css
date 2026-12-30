@@ -364,6 +364,51 @@ body:has(> aside[hidden]) #editor .milkdown .ProseMirror {
   font-size: 12px;
 }
 
+#unlock {
+  width: min(520px, 90vw);
+  padding: 20px 24px;
+  color: var(--ink);
+  background: var(--page);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+#unlock::backdrop {
+  background: rgb(0 0 0 / 50%);
+}
+
+#unlock h2 {
+  margin: 0;
+  font-size: 18px;
+}
+
+#unlock label {
+  display: block;
+  margin-bottom: 12px;
+}
+
+#unlock input {
+  display: block;
+  width: 100%;
+  margin-top: 4px;
+}
+
+#unlock pre {
+  padding: 8px;
+  white-space: pre-wrap;
+  background: var(--panel);
+}
+
+#unlock summary {
+  margin-top: 16px;
+  cursor: pointer;
+}
+
+#refused {
+  color: var(--error);
+  overflow-wrap: anywhere;
+}
+
 .contract {
   margin: 32px auto;
   padding: 0 24px;
