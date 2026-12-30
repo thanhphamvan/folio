@@ -4,7 +4,7 @@
 
 A local, private page editor for the markdown in your git repos. One small binary: `cd` into a folder, run `folio start`, and a browser tab opens where you read and edit markdown as rich blocks (tables, mermaid diagrams), look back through each file's git history, restore an old version, and commit.
 
-Nothing leaves the computer. The server listens on `127.0.0.1` only, every call needs a token made at launch, and the page is not allowed to reach the network.
+Nothing leaves the computer. The server listens on `127.0.0.1` only, every call needs a token made at launch, and the page is not allowed to reach the network. If you put a tunnel in front of it yourself, [`--encrypt`](#encrypted-messages) hides your files from the proxies on the way.
 
 When an LLM writes code, developers still need to check what changed and who it affects. Folio now brings read-only ODCS data contracts into the same local workspace as your project docs and Git history. If a generated change makes a field required, you can trace when the contract changed and check whether existing clients can still send valid data.
 
@@ -14,12 +14,13 @@ When an LLM writes code, developers still need to check what changed and who it 
 cd ~/some/repo        # or any subfolder, or a folder that is not a repo
 folio start           # prints the address and opens the browser
 folio start --no-open # prints the address only
+folio start --encrypt # for use through a tunnel: the page asks for your private key
 
 folio open ~/some/repo/docs/plan.md   # from anywhere: opens the browser on that file
 folio open contracts/orders.odcs.yaml
 ```
 
-`folio open <file>` takes an absolute or relative path to a Markdown file (`.md`, `.markdown`) or an ODCS contract (`.odcs`, `.odcs.yaml`, `.odcs.yml`). It serves the file's whole git repo (or just its folder, when it is not in a repo), so the timeline, links to other notes and images work. `--no-open` works here too.
+`folio open <file>` takes an absolute or relative path to a Markdown file (`.md`, `.markdown`) or an ODCS contract (`.odcs`, `.odcs.yaml`, `.odcs.yml`). It serves the file's whole git repo (or just its folder, when it is not in a repo), so the timeline, links to other notes and images work. `--no-open` and `--encrypt` work here too.
 
 **Open Data Contract Standard (ODCS).** Folio previews YAML contracts with `kind: DataContract` and a `schema` list. Each dataset has a table of fields, types, constraints and descriptions. Expand **Source YAML** for the complete contract. If the preview fails, the source opens automatically. You can inspect history and diffs. Contracts are read-only, and the preview does not validate conformance to the standard.
 
@@ -35,6 +36,47 @@ Ctrl+C stops it. The address holds the token, so open the printed link, not just
 | Green marks | A line that is new or edited since the last commit has a faint green background: a paragraph, a heading, a list item, a table cell, a code block. A commit clears the marks. In an old version, the marks show what that commit changed. For a file git does not know, or outside a repo, the marks show what changed since you opened the file. |
 | Right | The file's timeline. It starts closed; **Timeline** in the top bar opens it. Click a commit to see that version; **Show changes**, **Restore this version**, and **Commit this file** live here. |
 | Top bar | **Files** and **Timeline** close and open the two side bars. With a bar closed, the page takes its space, so close both to read on the whole window. The sun or moon button switches between the day and the night theme; the first look follows your system setting. A reload keeps these choices. |
+
+## Encrypted messages
+
+HTTPS does not hide your files from a proxy that opens HTTPS traffic, as many company proxies do. With `--encrypt`, the page and folio also encrypt every message between them, so such a proxy sees headers but not file names, text, images, history or commit messages.
+
+**1. Make a key**, once, on the computer where you open the page:
+
+```bash
+ssh-keygen -t ecdsa -b 256 -m PKCS8 -f folio-key
+```
+
+Type a passphrase when it asks; folio does not take a key without one. This writes `folio-key` (private: you pick this one in the page) and `folio-key.pub` (not needed). All three options matter:
+
+| Option | Why |
+|---|---|
+| `-t ecdsa` | The usual `ed25519` key can only sign, not encrypt. |
+| `-b 256` | The P-256 curve, which every browser has built in. |
+| `-m PKCS8` | A file format that a browser can decrypt. The usual OpenSSH format is not one. |
+
+Make a key for folio alone; do not use the one that logs you in to servers.
+
+**2. Start folio** with `folio start --encrypt` and point your tunnel or HTTPS reverse proxy at the port it prints.
+
+**3. Open the link.** Take the printed link and replace `http://127.0.0.1:4610` with the address of the tunnel. Keep everything from `#` on: it is the token, and a browser never sends that part. Pass the link on only by a way the proxy cannot read. Then pick `folio-key` and type its passphrase.
+
+What happens then:
+
+1. The page decrypts the key inside the tab and sends folio only the public half, with proof that it has the token.
+2. folio notes `keychain[id] = your public key` and answers with that id and its own public key, which is new on every launch.
+3. The page encrypts each request with folio's public key and puts the id in the `X-Id` header. folio encrypts each answer with your public key.
+
+The private key stays in the memory of the tab and is never stored, so a reload asks for it again. The encryption is HPKE ([RFC 9180](https://www.rfc-editor.org/rfc/rfc9180)) with P-256, HKDF-SHA256 and AES-256-GCM. The token is mixed into every message, so a proxy that swaps the public keys still reads nothing, and a recorded request does not work a second time.
+
+What it does not hide or stop:
+
+- A proxy still sees the address, the id, the public keys, and the time and size of each message.
+- A proxy that rewrites the page itself (`app.js`) can read everything. No web page can defend against that; an SSH tunnel (`ssh -L 4610:127.0.0.1:4610 host`) can.
+- Clicking a link to another file inside a note sends that file's name in the clear.
+- Software on your computer, or in the browser, sees what you see.
+
+Check that the rules of your organization allow this before you use it on their network.
 
 ## Install a release build
 
@@ -70,14 +112,14 @@ npm --prefix web run build     # writes web/dist/*.gz, which the binary embeds
 cargo install --path .         # puts folio in ~/.cargo/bin
 ```
 
-The built page is not committed, so run the web build before any `cargo build`. The release binary is about 1.6 MB.
+The built page is not committed, so run the web build before any `cargo build`. The release binary is about 1.8 MB.
 
 ## Tests
 
 ```bash
 cargo test                     # path guard, token, and the API against temp git repos
 cargo clippy --all-targets -- -D warnings
-npm --prefix web test          # block-level save, git output parsing, new lines in table cells
+npm --prefix web test          # block-level save, git output parsing, new lines in table cells, encrypted messages
 ```
 
 ## Releases
@@ -117,6 +159,7 @@ A save is refused when the file changed on disk after you opened it; you then ch
 - **The changed-on-disk check** compares time and size. On a disk with one-second timestamps, a same-size change in the same second is not seen.
 - **A local program** (not a web page) that sends a request with a huge `Content-Length` can stop the server.
 - **Used daily on macOS only.** CI runs the test suite on Linux x86-64. On Windows it checks only that the binary starts, serves the page and lists the files.
+- **`--encrypt` needs `https://` or localhost**, because browsers allow encryption only there.
 - **Not built:** rename, delete or move a file; image upload; search; wiki-links; compare two arbitrary commits; a `--port` flag.
 
 ## Layout
@@ -129,6 +172,7 @@ A save is refused when the file changed on disk after you opened it; you then ch
 | `web/src/odcs.js` | reads ODCS contracts and displays schema tables |
 | `web/src/splice.js` | the block-level save |
 | `web/src/gitparse.js` | reads `git log` and word-diff output |
+| `web/src/sealed.js` | `--encrypt`: reads the private key, encrypts and decrypts messages |
 | `web/src/cells.js` | new lines in table cells: `<br>` in and out |
 | `.github/workflows/ci.yml` | CI: the tests, the six builds, and the release on a `v*` tag |
 | `docs/superpowers/specs/` | the design |

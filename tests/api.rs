@@ -1,3 +1,9 @@
+use hmac::{Hmac, KeyInit, Mac};
+use hpke::aead::AesGcm256;
+use hpke::kdf::HkdfSha256;
+use hpke::kem::DhP256HkdfSha256;
+use hpke::{Deserializable, Kem, OpModeR, OpModeS, PskBundle, Serializable};
+use sha2::Sha256;
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -136,7 +142,8 @@ impl Folio {
             })
             .expect("folio printed no url");
         let rest = link.strip_prefix("http://127.0.0.1:").unwrap();
-        let (port, tail) = rest.split_once("/#t=").unwrap();
+        let (port, tail) = rest.split_once("/#").unwrap();
+        let tail = &tail[2..];
         Folio {
             child,
             port: port.parse().unwrap(),
@@ -795,4 +802,169 @@ fn opens_contracts_with_read_only_history() {
         400
     );
     assert_eq!(dir.read("data/orders.odcs.yaml"), yaml);
+}
+
+type Public = <DhP256HkdfSha256 as Kem>::PublicKey;
+type Private = <DhP256HkdfSha256 as Kem>::PrivateKey;
+type Encapped = <DhP256HkdfSha256 as Kem>::EncappedKey;
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+struct Client<'a> {
+    folio: &'a Folio,
+    private: Private,
+    id: String,
+    server: Public,
+}
+
+impl Client<'_> {
+    fn new(folio: &Folio) -> Client<'_> {
+        let (private, public) = DhP256HkdfSha256::gen_keypair();
+        let point = public.to_bytes();
+        let hello = Client::register(folio, &folio.token, &point);
+        assert_eq!(hello.status, 200);
+        Client {
+            folio,
+            private,
+            id: hello.header("X-Id").unwrap(),
+            server: Public::from_bytes(&hello.body).unwrap(),
+        }
+    }
+
+    fn register(folio: &Folio, token: &str, point: &[u8]) -> Reply {
+        let mut mac = Hmac::<Sha256>::new_from_slice(token.as_bytes()).unwrap();
+        mac.update(point);
+        let proof = hex(&mac.finalize().into_bytes());
+        let headers = [("X-Key", hex(point)), ("X-Proof", proof)];
+        let headers = headers
+            .each_ref()
+            .map(|(name, value)| (*name, value.as_str()));
+        folio.send("POST", "/api/key", &headers, b"")
+    }
+
+    fn psk(&self) -> PskBundle<'_> {
+        PskBundle::new(self.folio.token.as_bytes(), b"folio token").unwrap()
+    }
+
+    fn seal(&self, plain: &[u8]) -> Vec<u8> {
+        let (point, sealed) = hpke::single_shot_seal::<AesGcm256, HkdfSha256, DhP256HkdfSha256>(
+            &OpModeS::Psk(self.psk()),
+            &self.server,
+            b"folio request",
+            plain,
+            self.id.as_bytes(),
+        )
+        .unwrap();
+        [point.to_bytes().as_slice(), &sealed].concat()
+    }
+
+    fn post(&self, message: &[u8]) -> Reply {
+        let headers = [("X-Id", self.id.as_str())];
+        self.folio.send("POST", "/api/sealed", &headers, message)
+    }
+
+    fn call(&self, plain: &str) -> (String, Vec<u8>) {
+        let message = self.seal(plain.as_bytes());
+        let reply = self.post(&message);
+        assert_eq!(reply.status, 200, "{plain}");
+        let (point, sealed) = reply.body.split_at(65);
+        let plain = hpke::single_shot_open::<AesGcm256, HkdfSha256, DhP256HkdfSha256>(
+            &OpModeR::Psk(self.psk()),
+            &self.private,
+            &Encapped::from_bytes(point).unwrap(),
+            b"folio reply",
+            sealed,
+            &message[..65],
+        )
+        .unwrap();
+        let mut parts = plain.splitn(4, |byte| *byte == b'\n');
+        let mut line = || String::from_utf8(parts.next().unwrap().to_vec()).unwrap();
+        let head = [line(), line(), line()].join("|");
+        (head, parts.next().unwrap().to_vec())
+    }
+}
+
+#[test]
+fn encrypted_messages_read_save_and_commit() {
+    let dir = Dir::repo();
+    dir.write("ghi chú.md", "# one\n");
+    dir.write("pic.svg", "<svg/>");
+    dir.commit_all("first");
+    let folio = Folio::run(&dir.0, &["start", "--no-open", "--encrypt"], None);
+    assert!(folio.link.contains("/#k="), "{}", folio.link);
+    let client = Client::new(&folio);
+
+    let plain = "200|text/plain; charset=utf-8|";
+    let (head, files) = client.call("GET files\n\n");
+    assert_eq!(
+        (head.as_str(), files.as_slice()),
+        (plain, "ghi chú.md".as_bytes())
+    );
+    let path = "file?path=ghi%20ch%C3%BA.md";
+    let (head, body) = client.call(&format!("GET {path}\n\n"));
+    assert_eq!(body, b"# one\n");
+    let version = head.strip_prefix(plain).unwrap();
+    let (head, _) = client.call(&format!("PUT {path}\n{version}\n# two\n\nmore\n"));
+    assert!(head.starts_with(plain), "{head}");
+    assert_eq!(dir.read("ghi chú.md"), "# two\n\nmore\n");
+    let (head, _) = client.call(&format!("PUT {path}\n{version}\nstale"));
+    assert!(head.starts_with("409|"), "{head}");
+    let (head, _) = client.call("POST commit?path=ghi%20ch%C3%BA.md\n\nSửa");
+    assert!(head.starts_with("200|"), "{head}");
+    assert_eq!(dir.git(&["log", "-1", "--format=%s"]).trim(), "Sửa");
+    let (head, image) = client.call("GET raw/pic.svg\n\n");
+    assert_eq!(
+        (head.as_str(), image.as_slice()),
+        ("200|image/svg+xml|", &b"<svg/>"[..])
+    );
+    assert!(
+        client
+            .call("GET file?path=../a.md\n\n")
+            .0
+            .starts_with("400|")
+    );
+    assert!(client.call("nonsense").0.starts_with("400|"));
+}
+
+#[test]
+fn encrypt_refuses_plain_forged_and_repeated_messages() {
+    let dir = Dir::repo();
+    dir.write("a.md", "a\n");
+    dir.write("pic.svg", "<svg/>");
+    let folio = Folio::run(&dir.0, &["start", "--no-open", "--encrypt"], None);
+    let client = Client::new(&folio);
+
+    assert_eq!(folio.get("/api/files").status, 403);
+    let fetch = [
+        ("Sec-Fetch-Site", "same-origin"),
+        ("Sec-Fetch-Dest", "image"),
+    ];
+    assert_eq!(folio.send("GET", "/raw/pic.svg", &fetch, b"").status, 403);
+
+    let (_, stranger) = DhP256HkdfSha256::gen_keypair();
+    let point = stranger.to_bytes();
+    assert_eq!(Client::register(&folio, "guess", &point).status, 403);
+    assert_eq!(Client::register(&folio, &folio.token, b"short").status, 400);
+    assert_eq!(folio.send("POST", "/api/key", &[], b"").status, 403);
+
+    let message = client.seal(b"GET files\n\n");
+    let unknown = [("X-Id", "0000")];
+    assert_eq!(
+        folio.send("POST", "/api/sealed", &unknown, &message).status,
+        403
+    );
+    let mut forged = message.clone();
+    *forged.last_mut().unwrap() ^= 1;
+    assert_eq!(client.post(&forged).status, 403);
+    assert_eq!(client.post(b"short").status, 403);
+    assert_eq!(client.post(&message).status, 200);
+    assert_eq!(client.post(&message).status, 403);
+
+    let tunnel = [("Host", "folio.example.com")];
+    let page = folio.send("GET", "/", &tunnel, b"");
+    assert_eq!(page.status, 200);
+    let policy = page.header("Content-Security-Policy").unwrap();
+    assert!(policy.contains("img-src data: blob:;"), "{policy}");
 }

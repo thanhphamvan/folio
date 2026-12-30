@@ -36,6 +36,22 @@
     <div id="working"></div>
     <ol id="commits"></ol>
   </aside>
+  <dialog id="unlock" aria-labelledby="unlock-title">
+    <form>
+      <h2 id="unlock-title">Unlock with your private key</h2>
+      <p>Your files and their names travel encrypted. The key and its passphrase stay in this tab; only the public half is sent.</p>
+      <label>Private key file <input id="key" type="file" required></label>
+      <label>Passphrase of the key <input id="passphrase" type="password" autocomplete="off" required></label>
+      <p id="refused" role="alert"></p>
+      <button type="submit">Unlock</button>
+      <details>
+        <summary>I have no key yet</summary>
+        <p>Run this in a terminal on this computer and give it a passphrase:</p>
+        <pre id="make-key"></pre>
+        <p>Then pick the file <code>folio-key</code> above, not <code>folio-key.pub</code>.</p>
+      </details>
+    </form>
+  </dialog>
   <script type="module" src="/src/main.js"></script>
 </body>
 </html>
